@@ -74,7 +74,7 @@ enum Discussion {
         資料夾裡有：
         \(files.isEmpty ? "（還沒有逐字稿，先看看資料夾裡有什麼）" : files.joined(separator: "\n"))
         \(glossary.isEmpty ? "" : "\n\(glossary)\n")
-        逐字稿是語音辨識的結果，可能有同音錯字；人名、專有名詞以會議說明和常用詞彙為準。
+        \(Prompts.transcriptWording)人名、專有名詞以會議說明和常用詞彙為準。
         回答時附上時間點（例如「約 10:32」），讓使用者能回頭對照。圖片等被問到相關內容再看。
 
         先讀逐字稿和會議說明，用兩三句話說你掌握到的會議主題和目前進度，然後等使用者提問。

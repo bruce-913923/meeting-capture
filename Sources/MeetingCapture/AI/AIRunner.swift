@@ -63,6 +63,8 @@ enum AIRunner {
 
         \(context.promptBlock)
 
+        \(Prompts.transcriptWording)
+
         使用者已確認：
         \(answerText)
 
@@ -184,6 +186,8 @@ enum AIRunner {
 }
 
 enum Prompts {
+    /// 逐字稿用詞提醒：Qwen3-ASR 輸出經 OpenCC 只換字形，大陸用詞會原樣留下；英文術語偶爾被聽成中文
+    static let transcriptWording = "逐字稿是語音辨識的結果，除了同音錯字，也常出現中國大陸用語（例如視頻、軟件、質量、信息、默認）；輸出一律改用台灣慣用語（影片、軟體、品質、資訊、預設），人名、專案名和英文術語照原樣。英文術語可能被聽成中文（例如 simulation 被寫成「思維模型」），對得上簡報、會議說明或常用詞彙裡的英文時改回英文。"
     /// 內建整理的共通規則；格式由產出類型（OutputKind.rules）決定
     static let defaultSkill = """
     # 內建會議整理規則

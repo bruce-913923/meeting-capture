@@ -110,7 +110,7 @@ final class Assistant: ObservableObject {
         let s = settings()
         let prev = saved.overview.isEmpty ? "（還沒有）" : saved.overview.map { ($0.pending ? "［待確認］" : "") + $0.text }.joined(separator: "\n")
         let prompt = """
-        你是會議中的筆記助手。下面是會議逐字稿「新增的部分」（語音辨識結果，可能有同音錯字），以及上一版的「目前結論與待確認」。
+        你是會議中的筆記助手。下面是會議逐字稿「新增的部分」（語音辨識結果，可能有同音錯字），以及上一版的「目前結論與待確認」。\(Prompts.transcriptWording)
         \(context(s))
         上一版的目前結論與待確認：
         \(prev)
@@ -141,7 +141,7 @@ final class Assistant: ObservableObject {
         if transcript.count > 40_000 { transcript = "（前面省略，請參考重點整理）\n" + transcript.suffix(40_000) }
         let history = saved.chat.dropLast().suffix(6).map { ($0.fromUser ? "使用者：" : "助手：") + $0.text }.joined(separator: "\n")
         let prompt = """
-        你是會議中的助手，使用者正在開會，想快速搞清楚剛剛講了什麼。根據逐字稿回答，簡短直接（3～6 句或條列），附上時間點（例如「約 10:32」）。逐字稿沒提到就直說沒提到，不要編造。逐字稿是語音辨識結果，可能有同音錯字。
+        你是會議中的助手，使用者正在開會，想快速搞清楚剛剛講了什麼。根據逐字稿回答，簡短直接（3～6 句或條列），附上時間點（例如「約 10:32」）。逐字稿沒提到就直說沒提到，不要編造。\(Prompts.transcriptWording)
         \(context(s))
         \(s.myName.isEmpty ? "" : "使用者的名字是「\(s.myName)」（逐字稿裡可能出現同音字）。\n")
         目前的重點整理：
