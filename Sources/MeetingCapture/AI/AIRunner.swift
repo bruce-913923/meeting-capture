@@ -94,7 +94,8 @@ enum AIRunner {
         guard !settings.claudePath.isEmpty else { throw AIError.notConfigured("找不到 claude 指令，請在設定裡指定路徑") }
         var tools = ["Read", "Glob", "Grep", "Skill"]
         // MCP 工具在背景模式是延後載入，要 ToolSearch 才叫得到
-        if writeAccess { tools += ["Write", "Edit", "Bash", "ToolSearch"] + context.mcpTools + settings.claudeExtraTools.split(separator: " ").map(String.init) }
+        // 整理時可能要上網查資料（例如音質差要對照原文），執行階段開放搜尋
+        if writeAccess { tools += ["Write", "Edit", "Bash", "ToolSearch", "WebSearch", "WebFetch"] + context.mcpTools + settings.claudeExtraTools.split(separator: " ").map(String.init) }
         var args = ["-p", prompt, "--output-format", "json", "--json-schema", schema,
                     "--allowedTools", tools.joined(separator: ","), "--add-dir", dir.path]
         if !settings.claudeModel.isEmpty { args += ["--model", settings.claudeModel] }
@@ -128,7 +129,8 @@ enum AIRunner {
         defer { try? FileManager.default.removeItem(at: schemaURL) }
         var fullPrompt = prompt
         if skill.id == "builtin" { fullPrompt = Prompts.defaultSkill + "\n\n" + prompt }
-        var args = ["exec", "--skip-git-repo-check", "-C", dir.path]
+        // --search 是 codex 最上層選項，要放在 exec 前面；只在執行階段開放上網搜尋
+        var args = (writeAccess ? ["--search"] : []) + ["exec", "--skip-git-repo-check", "-C", dir.path]
         if !settings.codexModel.isEmpty { args += ["-m", settings.codexModel] }
         args += [
                     "--sandbox", writeAccess ? "workspace-write" : "read-only",
