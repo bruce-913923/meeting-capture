@@ -1,20 +1,21 @@
 import Foundation
 
 enum EngineType: String, Codable, CaseIterable, Identifiable {
-    case mlx, fasterWhisper = "faster-whisper", custom, apple
+    case qwen3, mlx, fasterWhisper = "faster-whisper", custom, apple
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .qwen3: return "Qwen3-ASR（MLX，推薦；OpenCC 轉台灣繁體）"
         case .mlx: return "MLX Whisper（例如 Breeze-ASR-25，Apple Silicon）"
         case .fasterWhisper: return "faster-whisper"
         case .custom: return "自訂指令（whisper.cpp 等任何工具）"
         case .apple: return "macOS 內建語音辨識（免模型，準確度較低）"
         }
     }
-    var needsModel: Bool { self == .mlx || self == .fasterWhisper }
-    var needsPython: Bool { self == .mlx || self == .fasterWhisper }
+    var needsModel: Bool { self == .qwen3 || self == .mlx || self == .fasterWhisper }
+    var needsPython: Bool { self == .qwen3 || self == .mlx || self == .fasterWhisper }
     /// 可以逐檔轉、錄音中邊錄邊轉
-    var perFile: Bool { self == .mlx || self == .fasterWhisper }
+    var perFile: Bool { self == .qwen3 || self == .mlx || self == .fasterWhisper }
 }
 
 enum Provider: String, Codable, CaseIterable, Identifiable {

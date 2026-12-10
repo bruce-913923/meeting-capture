@@ -115,7 +115,7 @@ enum Transcriber {
         switch settings.engine {
         case .apple:
             try await AppleSpeech.transcribe(audioDir: audioDir, out: out, language: settings.language)
-        case .mlx, .fasterWhisper:
+        case .qwen3, .mlx, .fasterWhisper:
             let r = runPython(settings: settings, args: ["--audio-dir", audioDir.path, "--out", out.path])
             guard r.code == 0 else { throw TranscribeError.failed(r.err.suffix(800).description) }
         case .custom:
@@ -164,7 +164,7 @@ enum Transcriber {
             switch settings.engine {
             case .apple:
                 try await AppleSpeech.transcribe(audioDir: tmp, out: out, language: settings.language)
-            case .mlx, .fasterWhisper:
+            case .qwen3, .mlx, .fasterWhisper:
                 let r = runPython(settings: settings, args: ["--audio-dir", tmp.path, "--out", out.path])
                 guard r.code == 0 else { return (false, String(r.err.suffix(600))) }
             case .custom:
@@ -180,7 +180,9 @@ enum Transcriber {
     static func runPython(settings: Settings, args: [String]) -> (code: Int32, out: String, err: String) {
         let script = Resources.write(name: "transcribe.py", content: Resources.transcribePy)
         let py = settings.pythonPath.isEmpty ? "/usr/bin/python3" : settings.pythonPath
-        let modelDir = URL(fileURLWithPath: settings.modelPath).deletingLastPathComponent()
+        // 模型可以是本機資料夾，或 Hugging Face 名稱（例如 mlx-community/Qwen3-ASR-1.7B-8bit）；後者不切工作目錄
+        let modelDir: URL? = settings.modelPath.hasPrefix("/")
+            ? URL(fileURLWithPath: settings.modelPath).deletingLastPathComponent() : nil
         var env = Shell.loginEnv
         env["PYTHONNOUSERSITE"] = "1"
         let hint = Glossary(settings.glossary).asrHint(root: settings.outputRoot)

@@ -61,7 +61,7 @@ rm /tmp/mc.*
 | 開始擷取 › | 選要截的視窗，點了就開始：「會議軟體」列出認得的會議視窗（Teams、Zoom、Webex，或標題含會議關鍵字的瀏覽器分頁；有 Teams「彈出視窗」時選它最準）；「瀏覽器」列出其他瀏覽器視窗（網頁研討會等，截的是最前面那個分頁）；都沒有就從「其他視窗」挑 |
 | 錄現場麥克風（錄音中） | 線上會議錄音中的開關。打開時選單最上面顯示「🎙 正在錄現場聲音」。現場有人講話、會後留下來討論時打開，不用結束擷取 |
 | 匯入錄影或錄音檔… | 選一個錄影檔（Teams 錄影的 mp4 等）或錄音檔（m4a、mp3、wav 等；錄音檔沒有畫面，只轉文字）。同名資料夾已存在會自動加 -2、-3，不會覆蓋。錄影會抽出音軌切段放 `audio/`、每隔幾秒取一張畫面做換頁判斷與字幕辨識，接著轉文字並跳出整理視窗。時間標記用影片內時間（00:00:00 起算）。1 小時影片抽畫面約 5 分鐘，轉文字另計 |
-| 結束擷取 | 停止錄音與截圖，排進背景轉文字，完成後跳出整理視窗。用 MLX／faster-whisper 且開著「錄音中就開始轉文字」（預設開）時，錄音中已經一段一段轉好，結束後只剩最後一段。轉文字時照樣可以馬上「開始擷取」下一場；選單會多一行「背景轉文字：…」。好幾場時一場一場排隊轉。錄下一場時上一場轉好，只發通知、不跳視窗，等這場結束才一起跳出（也可以從「整理會議」先打開） |
+| 結束擷取 | 停止錄音與截圖，排進背景轉文字，完成後跳出整理視窗。用 Qwen3-ASR／MLX／faster-whisper 且開著「錄音中就開始轉文字」（預設開）時，錄音中已經一段一段轉好，結束後只剩最後一段。轉文字時照樣可以馬上「開始擷取」下一場；選單會多一行「背景轉文字：…」。好幾場時一場一場排隊轉。錄下一場時上一場轉好，只發通知、不跳視窗，等這場結束才一起跳出（也可以從「整理會議」先打開） |
 | 整理會議 › | 列出最近 10 場（依開始時間，✓＝已有整理結果），每場一個子選單：整理…（開整理視窗）、在 Claude Code 討論（討論過就變成「繼續討論」）、重新轉文字（換引擎或改常用詞彙後重跑）、打開資料夾。更早的或別處的會議用「開啟其他會議資料夾…」 |
 
 ## 整理視窗
@@ -106,8 +106,18 @@ rm /tmp/mc.*
 
 設定 › 轉文字，選好後按「用一段中文測試音檔試跑」確認能用。
 
+為什麼推薦 Qwen3-ASR：2026-12 拿 8 場真實會議各 10 分鐘回測（不餵詞表，AI 只看文字盲評、每 2 分鐘一格、滿分 5），Qwen3-ASR＋OpenCC 平均 4.03、Breeze-ASR-25 2.92，而且沒有出現同一個詞不斷重複。台灣微調版 TEA-ASR-1.1 術語較準，但常整段漏掉，暫不採用。
+
+Qwen3-ASR 的 Python 環境建法（放在 Application Support，跟 app 設定放一起）：
+
+```bash
+python3.13 -m venv ~/Library/Application\ Support/MeetingCapture/qwen-venv
+~/Library/Application\ Support/MeetingCapture/qwen-venv/bin/pip install "mlx-audio[stt]==0.5.0" opencc-python-reimplemented
+```
+
 | 引擎 | 需要什麼 |
 |---|---|
+| Qwen3-ASR（推薦） | Apple Silicon；模型填 Hugging Face 名稱 `mlx-community/Qwen3-ASR-1.7B-8bit`（第一次會自動下載）或本機資料夾＋裝了 `mlx-audio[stt]`、`opencc-python-reimplemented` 的 Python。約 30 秒在講話停頓處切一段辨識，再用 OpenCC `s2tw` 轉台灣繁體（只換字形、不改用詞），常用詞彙當 hotwords |
 | MLX Whisper | Apple Silicon；模型資料夾（例如 Breeze-ASR-25 MLX）＋裝了 `mlx_whisper` 的 Python |
 | faster-whisper | CTranslate2 模型資料夾＋裝了 `faster_whisper` 的 Python |
 | 自訂指令 | 任何能吃音檔吐文字的工具，例如 `whisper-cli -m {model} -f {audio} -otxt -of {out}` |
