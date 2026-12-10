@@ -14,7 +14,12 @@ final class AppState: ObservableObject {
     private var windowTicker: Timer?
     @Published var startedAt: Date?
     @Published var slideCount = 0
+    /// 最近 10 秒有錄到聲音（不是「錄到過一次」就一直亮著）
     @Published var hearingAudio = false
+    /// 這場是否曾經錄到聲音，用來區分「還沒收到」和「中途沒聲音」
+    @Published var everHeardAudio = false
+    /// 已經連續多久沒錄到聲音（秒）；有聲音時為 0
+    @Published var silentSeconds = 0
     @Published var lastDir: URL?
     @Published var warning: String?
     /// 線上會議錄音中，現場麥克風是否開著（錄音中隨時可切換）
@@ -61,6 +66,13 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 狀態列的聲音提示：依最近 10 秒的實際音量
+    private var soundLabel: String {
+        if hearingAudio { return "有收到聲音" }
+        if !everHeardAudio { return "⚠️ 還沒收到聲音" }
+        return silentSeconds >= 60 ? "⚠️ \(silentSeconds / 60) 分鐘沒收到聲音" : "目前安靜"
+    }
+
     var statusLine: String {
         switch phase {
         case .idle:
@@ -69,10 +81,9 @@ final class AppState: ObservableObject {
         case .recording:
             let secs = Int(Date().timeIntervalSince(startedAt ?? Date()))
             if isPhysical {
-                return String(format: "錄音中（實體會議）%02d:%02d　%@", secs / 60, secs % 60, hearingAudio ? "有收到聲音" : "⚠️ 還沒收到聲音")
+                return String(format: "錄音中（實體會議）%02d:%02d　%@", secs / 60, secs % 60, soundLabel)
             }
-            return String(format: "擷取中 %02d:%02d　簡報 %d 張　%@", secs / 60, secs % 60, slideCount,
-                          hearingAudio ? "有收到聲音" : "⚠️ 還沒收到聲音")
+            return String(format: "擷取中 %02d:%02d　簡報 %d 張　%@", secs / 60, secs % 60, slideCount, soundLabel)
         case .importing(let s): return "匯入錄影中：\(s)"
         case .error(let s): return "錯誤：\(s)"
         }
@@ -145,26 +156,44 @@ final class AppState: ObservableObject {
             s.onSegmentClosed = { [weak self] url in Task { @MainActor in self?.enqueue(.segment(dir: dir, file: url)) } }
             s.onDraftClosed = { [weak self] url in Task { @MainActor in self?.enqueue(.draft(dir: dir, file: url)) } }
             try await s.start()
-            session = s; startedAt = Date(); slideCount = 0; hearingAudio = false; warning = nil; micOn = false
+            session = s; startedAt = Date(); slideCount = 0; hearingAudio = false; everHeardAudio = false; silentSeconds = 0; warning = nil; micOn = false
             phase = .recording
             isPhysical = physical
-            var ticks = 0, warnedMute = false, warnedSilent = false
+            let started = Date()
+            var warnedSilent = false, warnedMute = false
+            let muteWarning = "喇叭被切成靜音了，現在錄不到聲音"
             ticker = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, let s = self.session else { return }
-                    ticks += 1
                     self.slideCount = s.slideCount
-                    if s.audioPeak > 0.001 { self.hearingAudio = true }
-                    // 每 10 秒檢查喇叭是否被切回靜音
-                    if !physical, ticks % 5 == 0, SystemAudio.isOutputMuted(), !warnedMute {
-                        warnedMute = true
-                        self.warning = "喇叭被切成靜音了，現在錄不到聲音"
-                        self.notify("喇叭被切成靜音了", "會議聲音錄不到，請解除靜音（音量開最小即可）")
-                    } else if !SystemAudio.isOutputMuted() { warnedMute = false }
-                    // 開始 1 分鐘還沒收到聲音
-                    if ticks == 30, !self.hearingAudio, !warnedSilent {
+                    // 「有收到聲音」看最近 10 秒的實際音量，不是錄到過一次就一直亮著
+                    let last = s.audioLastSoundAt
+                    let now = Date()
+                    self.hearingAudio = last.map { now.timeIntervalSince($0) < 10 } ?? false
+                    if last != nil { self.everHeardAudio = true }
+                    self.silentSeconds = self.hearingAudio ? 0 : Int(now.timeIntervalSince(last ?? started))
+                    // 喇叭靜音時 Teams 不播聲音，錄音是一片無聲（2026-12-10 實測：靜音一分鐘就少錄一分鐘）。
+                    // 每 2 秒檢查一次（拔耳機切回內建喇叭時常會變成靜音）；取消靜音後警告自動消失，不再一直掛著。
+                    if !physical {
+                        let muted = SystemAudio.isOutputMuted()
+                        if muted, !warnedMute {
+                            warnedMute = true
+                            self.warning = muteWarning
+                            self.notify("喇叭被切成靜音了", "這段會議聲音錄不到，請解除靜音（音量開最小即可）")
+                        } else if !muted, warnedMute {
+                            warnedMute = false
+                            if self.warning == muteWarning { self.warning = nil }
+                        }
+                    }
+                    // 連續 1 分鐘沒錄到聲音（不是靜音造成的，例如會議沒聲音、權限問題）提醒一次；聲音回來後重新計算
+                    let silentWarning = self.everHeardAudio ? "已經 1 分鐘沒錄到聲音" : "1 分鐘都沒收到聲音"
+                    if self.silentSeconds >= 60, !warnedSilent, !warnedMute {
                         warnedSilent = true
-                        self.notify("1 分鐘都沒收到聲音", physical ? "請確認麥克風權限與收音" : "請確認喇叭沒有靜音、會議有聲音")
+                        self.warning = silentWarning
+                        self.notify(silentWarning, physical ? "請確認麥克風權限與收音" : "請確認會議還有聲音")
+                    } else if self.hearingAudio, warnedSilent {
+                        warnedSilent = false
+                        if self.warning == "已經 1 分鐘沒錄到聲音" || self.warning == "1 分鐘都沒收到聲音" { self.warning = nil }
                     }
                     self.objectWillChange.send()
                 }

@@ -58,6 +58,7 @@ final class CaptureSession {
         didSet { audio.onError = onError; frames?.onError = onError; mic?.onError = onError }
     }
     var audioPeak: Float { audio.peak }
+    var audioLastSoundAt: Date? { audio.lastSoundAt }
     var micPeak: Float { mic?.peak ?? 0 }
     var micOn: Bool { mic != nil }
 

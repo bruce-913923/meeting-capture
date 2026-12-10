@@ -1,5 +1,6 @@
 import Foundation
 import ScreenCaptureKit
+import CoreAudio
 
 /// 可以截的會議視窗（Teams 主視窗或分享內容的彈出視窗）
 struct CaptureTarget: Identifiable, Hashable {
@@ -53,8 +54,10 @@ enum WindowFinder {
 }
 
 enum SystemAudio {
-    /// 喇叭靜音時 ScreenCaptureKit 錄到的是無聲
+    /// 喇叭靜音時 Teams 不播聲音，ScreenCaptureKit 錄到的是無聲（2026-12-10 實測）
+    /// 錄音中每 2 秒查一次，先用 CoreAudio 直接讀（不用每次開 osascript）；裝置沒有靜音屬性時才退回 osascript
     static func isOutputMuted() -> Bool {
+        if let m = coreAudioMuted() { return m }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", "output muted of (get volume settings)"]
@@ -62,6 +65,21 @@ enum SystemAudio {
         try? p.run(); p.waitUntilExit()
         let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         return out.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+    }
+
+    private static func coreAudioMuted() -> Bool? {
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &device) == noErr else { return nil }
+        var muted = UInt32(0)
+        size = UInt32(MemoryLayout<UInt32>.size)
+        addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
+                                          mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectHasProperty(device, &addr),
+              AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &muted) == noErr else { return nil }
+        return muted != 0
     }
 
     /// 解除靜音並把音量調到很小（使用者在提示視窗按了按鈕才會呼叫）

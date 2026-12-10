@@ -31,6 +31,8 @@ final class AudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var drafts: [Chunk] = []
     fileprivate let queue = DispatchQueue(label: "audio.recorder")
     private(set) var peak: Float = 0          // 最近一段的最大音量，給介面判斷是否錄到聲音
+    /// 最後一次錄到聲音的時間（音量超過門檻），給介面判斷「現在」有沒有聲音
+    private(set) var lastSoundAt: Date?
     var onError: ((String) -> Void)?
     /// 一段正式錄音寫完（錄音中途；結束擷取時的最後一段不通知，交給整場轉文字）
     var onSegmentClosed: ((URL) -> Void)?
@@ -138,6 +140,7 @@ final class AudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             for k in stride(from: 0, to: len / 4, by: 16) { m = max(m, abs(f[k])) }
         }
         peak = max(peak * 0.995, m)
+        if m > 0.001 { lastSoundAt = Date() }
     }
 
     func stream(_ s: SCStream, didStopWithError error: Error) {
