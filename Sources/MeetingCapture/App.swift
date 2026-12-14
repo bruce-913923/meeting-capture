@@ -10,7 +10,8 @@ struct MeetingCaptureApp: App {
         MenuBarExtra {
             MenuContent().environmentObject(state)
         } label: {
-            Image(systemName: state.phase == .recording ? "record.circle.fill" : "waveform.circle")
+            Image(systemName: RecordingStatus.menuBarSymbol(
+                recording: state.phase == .recording, physical: state.isPhysical, micOn: state.micOn))
         }
         .menuBarExtraStyle(.menu)
     }
@@ -36,7 +37,7 @@ struct MenuContent: View {
         Divider()
         switch state.phase {
         case .recording:
-            if state.micOn { Text("🎙 正在錄現場聲音") }
+            if let line = RecordingStatus.sourcesLine(physical: state.isPhysical, micOn: state.micOn) { Text(line) }
             Button("結束擷取") { Task { await state.stop() } }
             if let dir = state.recordingDir {
                 Button("打開會議助手（重點整理＋問問題）") { state.openAssistant() }
@@ -46,40 +47,25 @@ struct MenuContent: View {
             }
             if !state.isPhysical {
                 if #available(macOS 15.0, *) {
-                    Toggle("錄現場麥克風（現場有人講話、會後討論時打開）", isOn: Binding(
-                        get: { state.micOn },
-                        set: { on in Task { await state.setMic(on) } }))
+                    Button(state.micOn ? "改成只聽（不錄我的麥克風）" : "我要發言了：把我的麥克風也錄進去") {
+                        Task { await state.setMic(!state.micOn) }
+                    }
                     .disabled(state.micBusy)
                 } else {
-                    Text("錄現場麥克風需要 macOS 15 以上")
+                    Text("錄麥克風需要 macOS 15 以上")
                 }
             }
         case .importing:
             Text("匯入完成後會排進背景轉文字，轉好跳出整理視窗")
         default:
-            Menu("開始擷取") {
-                if !state.windows.isEmpty {
-                    Text("會議軟體")
-                    ForEach(state.windows) { w in
-                        Button(w.label) { Task { await state.start(target: w) } }
-                    }
-                }
-                if !state.browserWindows.isEmpty {
-                    Divider()
-                    Text("瀏覽器（截的是最前面那個分頁，會議分頁要留在前面）")
-                    ForEach(state.browserWindows) { w in
-                        Button(w.label) { Task { await state.start(target: w) } }
-                    }
-                }
-                Divider()
-                Menu("其他視窗") {
-                    ForEach(state.otherWindows) { w in
-                        Button(w.label) { Task { await state.start(target: w) } }
-                    }
-                }
-                Button("重新找視窗") { Task { await state.refreshWindows() } }
+            // 選視窗的同時就選了錄法：以前麥克風要開始後再去開，19 場線上會議只有 1 場開過（2026-12-14）
+            if #available(macOS 15.0, *) {
+                Menu("開始擷取：我會發言（會議聲音＋我的麥克風）") { windowList(mic: true) }
+                Menu("開始擷取：我只聽（只錄會議聲音）") { windowList(mic: false) }
+            } else {
+                Menu("開始擷取（只錄會議聲音）") { windowList(mic: false) }
+                Text("連自己的麥克風一起錄需要 macOS 15 以上")
             }
-            Text("現場有人講話時，開始後再打開「錄現場麥克風」")
             Button("只錄麥克風（實體會議，沒開會議軟體）") { Task { await state.start(physical: true) } }
             Button("匯入錄影或錄音檔…") { state.importVideo() }
         }
@@ -106,5 +92,30 @@ struct MenuContent: View {
         Button("設定…") { state.openSettings() }
         Divider()
         Button("結束 Meeting Capture") { NSApp.terminate(nil) }
+    }
+
+    /// 可以截的視窗清單；mic 決定這場要不要連自己這邊的麥克風一起錄
+    @ViewBuilder
+    private func windowList(mic: Bool) -> some View {
+        if !state.windows.isEmpty {
+            Text("會議軟體")
+            ForEach(state.windows) { w in
+                Button(w.label) { Task { await state.start(target: w, mic: mic) } }
+            }
+        }
+        if !state.browserWindows.isEmpty {
+            Divider()
+            Text("瀏覽器（截的是最前面那個分頁，會議分頁要留在前面）")
+            ForEach(state.browserWindows) { w in
+                Button(w.label) { Task { await state.start(target: w, mic: mic) } }
+            }
+        }
+        Divider()
+        Menu("其他視窗") {
+            ForEach(state.otherWindows) { w in
+                Button(w.label) { Task { await state.start(target: w, mic: mic) } }
+            }
+        }
+        Button("重新找視窗") { Task { await state.refreshWindows() } }
     }
 }

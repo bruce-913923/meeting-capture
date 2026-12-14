@@ -17,7 +17,7 @@ final class CaptureSession {
     private(set) var meta: Meta
     private let audio: AudioRecorder
     private let frames: FrameCapture?
-    /// 線上會議中途打開的現場麥克風：獨立一路錄音，隨時可開關，檔案存 mic/（檔名是開始時刻，所以中間斷掉時間軸也不會錯）
+    /// 線上會議一起錄的麥克風（開始時選「我會發言」，或錄音中途加進來）：獨立一路錄音，隨時可開關，檔案存 mic/（檔名是開始時刻，所以中間斷掉時間軸也不會錯）
     private var mic: AudioRecorder?
     private let segmentSeconds: Double
     /// 錄音中邊錄邊轉：正式段落與草稿小檔寫完時通知（AppState 排進轉文字）
@@ -60,9 +60,11 @@ final class CaptureSession {
     var audioPeak: Float { audio.peak }
     var audioLastSoundAt: Date? { audio.lastSoundAt }
     var micPeak: Float { mic?.peak ?? 0 }
+    /// 麥克風最後一次收到有人講話的時間（沒錄麥克風時為 nil）
+    var micLastSpeechAt: Date? { mic?.lastSpeechAt }
     var micOn: Bool { mic != nil }
 
-    /// 打開或關掉現場麥克風（只用在線上會議；實體會議本來就只錄麥克風）
+    /// 把自己這邊的麥克風加進來或拿掉（只用在線上會議；實體會議本來就只錄麥克風）
     func setMic(_ on: Bool) async throws {
         if on {
             guard mic == nil, frames != nil else { return }

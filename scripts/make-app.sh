@@ -24,7 +24,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>勾選「我在會議室現場」時錄下現場的人說話。</string>
+  <key>NSMicrophoneUsageDescription</key><string>線上會議選「我會發言」或實體會議時，錄下你自己和現場的人說的話。</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>使用 macOS 內建語音辨識把會議錄音轉成文字。</string>
   <key>NSAppleEventsUsageDescription</key><string>檢查喇叭是否靜音、顯示完成通知。</string>
 </dict></plist>

@@ -40,7 +40,7 @@ enum AIRunner {
     static func plan(dir: URL, skill: SkillInfo, context: RunContext, settings: Settings) async throws -> PlanResponse {
         let prompt = """
         你是「會議擷取 app」的大腦。會議資料夾在：\(dir.path)
-        裡面有 meta.json（標題、時間）、notes.md（使用者寫的會議說明，有的話）、transcript.txt（電腦播出聲音的語音轉文字，主要來源）、transcript-mic.txt（有的話：會議室現場麥克風的轉文字，現場的人說的話在這裡）、captions.txt（會議軟體字幕 OCR，品質較差，可對照講者姓名）、slides/（換頁時切出的簡報圖，slides/index.json 有對照）、frames/（整個視窗原圖）。
+        裡面有 meta.json（標題、時間）、notes.md（使用者寫的會議說明，有的話）、transcript.txt（電腦播出聲音的語音轉文字，主要來源）、transcript-mic.txt（有的話：\(Prompts.micTranscript)）、captions.txt（會議軟體字幕 OCR，品質較差，可對照講者姓名）、slides/（換頁時切出的簡報圖，slides/index.json 有對照）、frames/（整個視窗原圖）。
 
         使用者選的整理方式：\(skillLine(skill, context))
 
@@ -186,6 +186,8 @@ enum AIRunner {
 }
 
 enum Prompts {
+    /// 麥克風那份逐字稿的說明。用喇叭或外接會議裝置開會時，麥克風會把遠端的聲音再收一次
+    static let micTranscript = "使用者這邊麥克風的轉文字，使用者自己和現場的人說的話在這裡；用喇叭開會時麥克風也會收到遠端的聲音，所以和 transcript.txt 同一時間、內容相近的句子是重複收音，以 transcript.txt 為準，不要當成有人又講了一次"
     /// 逐字稿用詞提醒：Qwen3-ASR 輸出經 OpenCC 只換字形，大陸用詞會原樣留下；英文術語偶爾被聽成中文
     static let transcriptWording = "逐字稿是語音辨識的結果，除了同音錯字，也常出現中國大陸用語（例如視頻、軟件、質量、信息、默認）；輸出一律改用台灣慣用語（影片、軟體、品質、資訊、預設），人名、專案名和英文術語照原樣。英文術語可能被聽成中文（例如 simulation 被寫成「思維模型」），對得上簡報、會議說明或常用詞彙裡的英文時改回英文。"
     /// 內建整理的共通規則；格式由產出類型（OutputKind.rules）決定

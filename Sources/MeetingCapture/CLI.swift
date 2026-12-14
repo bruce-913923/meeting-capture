@@ -8,6 +8,7 @@ import Foundation
 ///   MeetingCapture --cli plan <會議資料夾> [skill 路徑或 builtin] [claude|codex]
 ///   MeetingCapture --cli execute <會議資料夾> <skill> <provider> <答案 JSON>
 ///   MeetingCapture --cli detect <截圖檔>
+///   MeetingCapture --cli record <輸出根目錄> <秒數> [mic]   （實際錄幾秒；加 mic 就跟選單「我會發言」一樣，一開始就連麥克風一起錄）
 enum CLI {
     static func runIfRequested() {
         let a = CommandLine.arguments
@@ -82,6 +83,21 @@ enum CLI {
                 let list = MCPServer.list(claudePath: settings.claudePath)
                 for m in list { print(m.connected ? "✔" : "✗", m.name, "→", m.toolPrefix, "|", m.status) }
                 print("執行時會放行：", MCPServer.allowedPrefixes(servers: list, checked: settings.allowedMCP).joined(separator: " "))
+            case "record":
+                // 驗證「開始時就連麥克風一起錄」：走跟選單同一條路（先開會議聲音，緊接著開麥克風），錄到指定資料夾，不碰使用者的會議資料夾
+                settings.outputRoot = args[0]
+                let secs = args.count > 1 ? (Double(args[1]) ?? 6) : 6
+                let candidates = try await WindowFinder.candidates()
+                let others = try await WindowFinder.allWindows()
+                guard let w = candidates.first ?? others.first else { print("ERROR 找不到任何視窗"); return }
+                let s = try CaptureSession(target: w, settings: settings)
+                try await s.start()
+                if args.contains("mic") { try await s.setMic(true) }
+                let micOnAtStart = s.micOn
+                try await Task.sleep(nanoseconds: UInt64(secs * 1_000_000_000))
+                print("micOn", micOnAtStart, "audioPeak", s.audioPeak, "micPeak", s.micPeak, "micSpeech", s.micLastSpeechAt != nil)
+                await s.stop()
+                print(s.dir.path)
             case "detect":
                 print("use the standalone test")
             default:

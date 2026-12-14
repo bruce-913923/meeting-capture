@@ -55,10 +55,10 @@ enum Discussion {
         var files: [String] = []
         if live {
             if has("live-transcript.txt") { files.append("- live-transcript.txt：電腦播出的聲音（線上與會者）的即時逐字稿，會議中每 2 分鐘更新，每行「[時:分:秒] 文字」") }
-            if has("live-transcript-mic.txt") { files.append("- live-transcript-mic.txt：現場麥克風的即時逐字稿") }
+            if has("live-transcript-mic.txt") { files.append("- live-transcript-mic.txt：使用者這邊麥克風的即時逐字稿（使用者自己和現場的人；用喇叭開會時會和 live-transcript.txt 重複，以後者為準）") }
         }
         if has("transcript.txt") { files.append("- transcript.txt：電腦播出的聲音（線上與會者）的逐字稿，每行「[時:分:秒] 文字」") }
-        if has("transcript-mic.txt") { files.append("- transcript-mic.txt：現場麥克風的逐字稿（現場的人、包括使用者自己）") }
+        if has("transcript-mic.txt") { files.append("- transcript-mic.txt：\(Prompts.micTranscript)") }
         if has("captions.txt") { files.append("- captions.txt：會議軟體畫面上的字幕辨識，可和逐字稿對照") }
         if has("slides") { files.append("- slides/：換頁時截下的簡報圖（slides/index.json 有每頁的時間）") }
         if has("frames") { files.append("- frames/：換頁時整個會議視窗的原圖") }

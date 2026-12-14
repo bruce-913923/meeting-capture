@@ -22,7 +22,7 @@ final class AppState: ObservableObject {
     @Published var silentSeconds = 0
     @Published var lastDir: URL?
     @Published var warning: String?
-    /// 線上會議錄音中，現場麥克風是否開著（錄音中隨時可切換）
+    /// 線上會議錄音中，自己這邊的麥克風是否一起錄（開始時選「我會發言」就開，錄音中可切換）
     @Published var micOn = false
     @Published var micBusy = false
     @Published var isPhysical = false
@@ -132,12 +132,13 @@ final class AppState: ObservableObject {
 
     // MARK: 開始與結束
 
-    /// physical=true：實體會議，只錄麥克風、不截圖
-    func start(target: CaptureTarget? = nil, physical: Bool = false) async {
+    /// physical=true：實體會議，只錄麥克風、不截圖。
+    /// mic=true：線上會議「我會發言」，一開始就把自己這邊的麥克風一起錄（2026-12-14：開始後才去開，幾乎沒人記得）
+    func start(target: CaptureTarget? = nil, physical: Bool = false, mic: Bool = false) async {
         await refreshWindows()
         let t = physical ? nil : (target ?? windows.first)
         if !physical && t == nil {
-            phase = .error("找不到會議視窗，請先加入會議，或從「選擇要截的視窗 › 其他視窗」挑一個"); return
+            phase = .error("找不到會議視窗，請先加入會議，或從「開始擷取 › 其他視窗」挑一個"); return
         }
         if !physical && SystemAudio.isOutputMuted() {
             NSApp.activate(ignoringOtherApps: true)
@@ -159,6 +160,11 @@ final class AppState: ObservableObject {
             session = s; startedAt = Date(); slideCount = 0; hearingAudio = false; everHeardAudio = false; silentSeconds = 0; warning = nil; micOn = false
             phase = .recording
             isPhysical = physical
+            if mic && !physical {
+                // 麥克風打不開（沒權限）也照樣錄會議聲音，但要明講
+                do { try await s.setMic(true); micOn = s.micOn }
+                catch { warning = "麥克風打不開，現在只錄到會議聲音：\(error.localizedDescription)" }
+            }
             let started = Date()
             var warnedSilent = false, warnedMute = false
             let muteWarning = "喇叭被切成靜音了，現在錄不到聲音"
@@ -171,7 +177,8 @@ final class AppState: ObservableObject {
                     let now = Date()
                     self.hearingAudio = last.map { now.timeIntervalSince($0) < 10 } ?? false
                     if last != nil { self.everHeardAudio = true }
-                    self.silentSeconds = self.hearingAudio ? 0 : Int(now.timeIntervalSince(last ?? started))
+                    self.silentSeconds = self.hearingAudio ? 0 : RecordingStatus.silentSeconds(
+                        now: now, started: started, audioLast: last, micSpeechLast: s.micLastSpeechAt)
                     // 喇叭靜音時 Teams 不播聲音，錄音是一片無聲（2026-12-10 實測：靜音一分鐘就少錄一分鐘）。
                     // 每 2 秒檢查一次（拔耳機切回內建喇叭時常會變成靜音）；取消靜音後警告自動消失，不再一直掛著。
                     if !physical {
@@ -186,14 +193,14 @@ final class AppState: ObservableObject {
                         }
                     }
                     // 連續 1 分鐘沒錄到聲音（不是靜音造成的，例如會議沒聲音、權限問題）提醒一次；聲音回來後重新計算
-                    let silentWarning = self.everHeardAudio ? "已經 1 分鐘沒錄到聲音" : "1 分鐘都沒收到聲音"
+                    let notice = RecordingStatus.silenceNotice(everHeard: self.everHeardAudio, physical: physical, micOn: self.micOn)
                     if self.silentSeconds >= 60, !warnedSilent, !warnedMute {
                         warnedSilent = true
-                        self.warning = silentWarning
-                        self.notify(silentWarning, physical ? "請確認麥克風權限與收音" : "請確認會議還有聲音")
-                    } else if self.hearingAudio, warnedSilent {
+                        self.warning = notice.title
+                        self.notify(notice.title, notice.body)
+                    } else if self.silentSeconds < 60, warnedSilent {
                         warnedSilent = false
-                        if self.warning == "已經 1 分鐘沒錄到聲音" || self.warning == "1 分鐘都沒收到聲音" { self.warning = nil }
+                        if let w = self.warning, RecordingStatus.silenceTitles.contains(w) { self.warning = nil }
                     }
                     self.objectWillChange.send()
                 }
@@ -245,7 +252,7 @@ final class AppState: ObservableObject {
         assistantPanel?.close(); assistantPanel = nil
     }
 
-    /// 線上會議錄音中打開／關掉現場麥克風
+    /// 線上會議錄音中把自己這邊的麥克風加進來／拿掉（開始時選錯了可以改）
     func setMic(_ on: Bool) async {
         guard let s = session, !isPhysical, !micBusy else { return }
         micBusy = true; defer { micBusy = false }
