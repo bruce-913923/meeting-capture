@@ -16,7 +16,10 @@ final class FrameProcessor {
     }
 
     private let dir: URL
-    private var lastSig: [UInt8] = []
+    private var lastSig: [UInt8] = []          // 上一張整個畫面的簽章
+    private var lastSlideSig: [UInt8]? = nil   // 上一張簡報區的簽章（沒切出來是 nil）
+    private var prevSig: [UInt8]? = nil        // 4 秒前那張（不論有沒有存）
+    private var prevSlideSig: [UInt8]? = nil
     private var entries: [SlideEntry] = []
     private var seenLines: [String] = []
     private var seenSet = Set<String>()
@@ -36,10 +39,27 @@ final class FrameProcessor {
     func process(_ image: CGImage, time ts: String) {
         let det = SlideDetector.detect(image)
         let slideImage = det.rect.flatMap { image.cropping(to: $0) }
-        let sig = SlideDetector.signature(slideImage ?? image)
+        // 簡報區有切出來就比簡報區（不受參與者列、計時器影響）；這張或對照的那張沒切出來就改比整個畫面，
+        // 不然「切出的區塊」跟「整個畫面」互比一定差很多，同一頁會被重複存好幾次
+        let fullSig = SlideDetector.signature(image)
+        let slideSig = slideImage.map(SlideDetector.signature)
+        func differs(from ref: (full: [UInt8], slide: [UInt8]?), meanThreshold: Double = 6, cellFraction: Double = 0.04) -> Bool {
+            if let s = slideSig, let r = ref.slide {
+                return SlideDetector.changed(r, s, meanThreshold: meanThreshold, cellFraction: cellFraction)
+            }
+            return SlideDetector.changed(ref.full, fullSig, meanThreshold: meanThreshold, cellFraction: cellFraction)
+        }
+        let saved = (full: lastSig, slide: lastSlideSig)
+        // 換頁＝跟上一張存下的差很多（慢慢累積的變化），或跟 4 秒前那張差很多（翻頁是一下子變的；
+        // 下一頁剛好跟這頁開頭很像時，只跟存下的比會被當成同一頁）
+        let isNew = differs(from: saved) || (prevSig.map { differs(from: (full: $0, slide: prevSlideSig)) } ?? false)
+        prevSig = fullSig
+        prevSlideSig = slideSig
 
-        if SlideDetector.changed(lastSig, sig) {
-            lastSig = sig
+        if isNew {
+            saveLatestOfCurrentPage()
+            lastSig = fullSig
+            lastSlideSig = slideSig
             slideCount += 1
             let n = String(format: "%03d", slideCount)
             let stamp = ts.replacingOccurrences(of: ":", with: "")
@@ -52,13 +72,30 @@ final class FrameProcessor {
             }
             entries.append(SlideEntry(index: slideCount, time: ts, frame: framePath, slide: slidePath,
                                       note: slideImage == nil ? det.reason + "，只存整個畫面" : nil))
+            currentPage = (framePath, slidePath)
             writeIndex()
             appendCaption("[\(ts)] <<畫面 \(n)>>")
+        } else {
+            // 跟存下的那張有一點點不同才記；又變回原樣就不用換
+            latest = differs(from: saved, meanThreshold: 1, cellFraction: 0.002) ? (image, slideImage) : nil
         }
         ocrCaptions(image, excluding: det.rect, time: ts)
     }
 
+    /// 簡報常有「逐步出現」的動畫：換頁當下存到的只有前幾個元素，後面加上的差異不到換頁門檻，舊版就一直沒存到完整那張。
+    /// 所以同一頁裡記住最新的樣子，換到下一頁（或結束）時把這一頁存的圖換成最完整的那張；檔名與時間不變。
+    private var currentPage: (frame: String, slide: String?)? = nil
+    private var latest: (image: CGImage, slide: CGImage?)? = nil
+
+    private func saveLatestOfCurrentPage() {
+        defer { latest = nil }
+        guard let l = latest, let page = currentPage else { return }
+        FrameCapture.saveJPEG(l.image, to: dir.appendingPathComponent(page.frame))
+        if let path = page.slide, let s = l.slide { FrameCapture.saveJPEG(s, to: dir.appendingPathComponent(path)) }
+    }
+
     func finish() {
+        saveLatestOfCurrentPage()
         try? captions?.close()
         writeIndex()
     }
