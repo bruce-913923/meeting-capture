@@ -8,7 +8,8 @@ import Foundation
 ///   MeetingCapture --cli plan <會議資料夾> [skill 路徑或 builtin] [claude|codex]
 ///   MeetingCapture --cli execute <會議資料夾> <skill> <provider> <答案 JSON>
 ///   MeetingCapture --cli detect <截圖檔>
-///   MeetingCapture --cli record <輸出根目錄> <秒數> [mic]   （實際錄幾秒；加 mic 就跟選單「我會發言」一樣，一開始就連麥克風一起錄）
+///   MeetingCapture --cli record <輸出根目錄> <秒數> [mic] [screen]   （實際錄幾秒；加 mic 就跟選單「我會發言」一樣，一開始就連麥克風一起錄；加 screen 就截整個螢幕）
+///   MeetingCapture --cli targets   （列出選單「開始擷取」會出現的項目）
 enum CLI {
     static func runIfRequested() {
         let a = CommandLine.arguments
@@ -89,7 +90,8 @@ enum CLI {
                 let secs = args.count > 1 ? (Double(args[1]) ?? 6) : 6
                 let candidates = try await WindowFinder.candidates()
                 let others = try await WindowFinder.allWindows()
-                guard let w = candidates.first ?? others.first else { print("ERROR 找不到任何視窗"); return }
+                let screen = args.contains("screen") ? WindowFinder.screens().first : nil
+                guard let w = screen ?? candidates.first ?? others.first else { print("ERROR 找不到任何視窗"); return }
                 let s = try CaptureSession(target: w, settings: settings)
                 try await s.start()
                 if args.contains("mic") { try await s.setMic(true) }
@@ -98,6 +100,12 @@ enum CLI {
                 print("micOn", micOnAtStart, "audioPeak", s.audioPeak, "micPeak", s.micPeak, "micSpeech", s.micLastSpeechAt != nil)
                 await s.stop()
                 print(s.dir.path)
+            case "targets":
+                let screens = WindowFinder.screens()
+                print("會議軟體")
+                for w in try await screens.filter(\.shared) + WindowFinder.candidates() { print("  " + w.label) }
+                print("整個螢幕（自己分享螢幕時選這個）")
+                for w in screens.filter({ !$0.shared }) { print("  " + w.label) }
             case "detect":
                 print("use the standalone test")
             default:

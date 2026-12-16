@@ -1,14 +1,24 @@
 import Foundation
 import ScreenCaptureKit
 import CoreAudio
+import CoreGraphics
 
 /// 可以截的會議視窗（Teams 主視窗或分享內容的彈出視窗）
 struct CaptureTarget: Identifiable, Hashable {
+    /// 視窗編號；截整個螢幕時是螢幕編號
     let id: CGWindowID
     let app: String
     let title: String
     let size: CGSize
-    var label: String { "\(title.isEmpty ? "(無標題)" : title)  \(Int(size.width))×\(Int(size.height))" }
+    /// 截整個螢幕（自己分享螢幕時用：會議視窗這時顯示的是與會者，不是分享出去的內容）
+    var wholeScreen = false
+    /// 會議軟體正在分享這個螢幕
+    var shared = false
+    /// 截整個螢幕時選單上顯示的字（title 留給會議資料夾命名用）
+    var screenName = ""
+    var label: String {
+        "\(wholeScreen ? screenName : (title.isEmpty ? "(無標題)" : title))  \(Int(size.width))×\(Int(size.height))"
+    }
 }
 
 enum WindowFinder {
@@ -50,6 +60,80 @@ enum WindowFinder {
     static func scWindow(id: CGWindowID) async throws -> SCWindow? {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         return content.windows.first { $0.windowID == id }
+    }
+
+    // MARK: 自己分享螢幕時：截整個螢幕
+
+    /// 判斷用的視窗資料（跟系統 API 分開，測試可以直接餵）
+    struct WindowInfo {
+        let app: String
+        let title: String
+        let layer: Int
+        let frame: CGRect
+        let onScreen: Bool
+    }
+
+    struct ScreenInfo {
+        let id: CGDirectDisplayID
+        let frame: CGRect
+        let builtin: Bool
+    }
+
+    private static func isMeetingApp(_ name: String) -> Bool {
+        appKeywords.contains { name.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// 每個螢幕一個「截整個螢幕」的目標；會議軟體正在分享的那個排最前面並標出來。
+    /// 分享螢幕時會議軟體會在那個螢幕蓋一層跟螢幕一樣大的浮層（Teams 的紅框），用它認出是哪個螢幕。
+    static func screenTargets(screens: [ScreenInfo], windows: [WindowInfo]) -> [CaptureTarget] {
+        let meeting = meetingTitle(windows: windows)
+        let targets = screens.map { s -> CaptureTarget in
+            let overlay = windows.first { w in
+                w.onScreen && w.layer > 0 && isMeetingApp(w.app)
+                    && abs(w.frame.minX - s.frame.minX) <= 2 && abs(w.frame.minY - s.frame.minY) <= 2
+                    && abs(w.frame.width - s.frame.width) <= 2 && abs(w.frame.height - s.frame.height) <= 2
+            }
+            let shared = overlay != nil
+            // 浮層常是輔助程式的（Microsoft Teams ModuleHost），app 名稱取同一套會議軟體裡最短的那個
+            let app = overlay.map { o in
+                windows.map(\.app).filter { isMeetingApp($0) && o.app.hasPrefix($0) }.min { $0.count < $1.count } ?? o.app
+            }
+            let name = shared ? "你正在分享的螢幕（截整個螢幕）" + (meeting.map { "：\($0)" } ?? "")
+                              : (s.builtin ? "內建螢幕" : "外接螢幕")
+            return CaptureTarget(id: s.id, app: app ?? "整個螢幕", title: meeting ?? "分享螢幕", size: s.frame.size,
+                                 wholeScreen: true, shared: shared, screenName: name)
+        }
+        return targets.filter(\.shared) + targets.filter { !$0.shared }
+    }
+
+    /// 會議名稱：會議主視窗在畫面上就用它的標題；被收起來時（分享螢幕中），
+    /// 找標題剛好是畫面上小預覽標題結尾的那個（「會議精簡檢視 | Mobius 交接」的結尾是「Mobius 交接」）。
+    static func meetingTitle(windows: [WindowInfo]) -> String? {
+        let big = windows.filter {
+            isMeetingApp($0.app) && $0.layer == 0 && $0.frame.width > 400 && $0.frame.height > 300 && !$0.title.isEmpty
+        }
+        if let w = big.filter(\.onScreen).max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
+            return w.title
+        }
+        let small = windows.filter { $0.onScreen && isMeetingApp($0.app) }.map(\.title)
+        return big.first { b in small.contains { $0.count > b.title.count && $0.hasSuffix(b.title) } }?.title
+    }
+
+    static func screens() -> [CaptureTarget] {
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetActiveDisplayList(count, &ids, &count)
+        let screens = ids.prefix(Int(count)).map { ScreenInfo(id: $0, frame: CGDisplayBounds($0), builtin: CGDisplayIsBuiltin($0) != 0) }
+        let raw = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+        let windows = raw.map { w -> WindowInfo in
+            let b = (w[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
+            return WindowInfo(app: w[kCGWindowOwnerName as String] as? String ?? "",
+                              title: w[kCGWindowName as String] as? String ?? "",
+                              layer: w[kCGWindowLayer as String] as? Int ?? 0, frame: b,
+                              onScreen: w[kCGWindowIsOnscreen as String] as? Bool ?? false)
+        }
+        return screenTargets(screens: screens, windows: windows)
     }
 }
 

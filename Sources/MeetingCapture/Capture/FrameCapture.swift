@@ -167,12 +167,33 @@ final class FrameCapture {
     }
 
     private func tick() async throws {
+        if target.wholeScreen { return try await tickScreen() }
         guard let win = try await WindowFinder.scWindow(id: target.id) else { throw CaptureError.noWindow }
         let filter = SCContentFilter(desktopIndependentWindow: win)
         let cfg = SCStreamConfiguration()
         let scale = CGFloat(filter.pointPixelScale)
         cfg.width = Int(win.frame.width * scale)
         cfg.height = Int(win.frame.height * scale)
+        cfg.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        processor.process(image, time: Self.clock())
+    }
+
+    /// 截整個螢幕（自己分享螢幕時）：本 app 的視窗（會議助手面板）和會議軟體蓋在上面的浮層（分享紅框、控制列）不截進去
+    private func tickScreen() async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == target.id }) else { throw CaptureError.noDisplay }
+        let me = Bundle.main.bundleIdentifier
+        let skip = content.windows.filter { w in
+            guard let app = w.owningApplication else { return false }
+            if app.bundleIdentifier == me { return true }
+            return w.windowLayer > 0 && WindowFinder.appKeywords.contains { app.applicationName.localizedCaseInsensitiveContains($0) }
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: skip)
+        let cfg = SCStreamConfiguration()
+        let scale = CGFloat(filter.pointPixelScale)
+        cfg.width = Int(CGFloat(display.width) * scale)
+        cfg.height = Int(CGFloat(display.height) * scale)
         cfg.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
         processor.process(image, time: Self.clock())

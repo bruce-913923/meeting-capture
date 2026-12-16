@@ -99,7 +99,8 @@ struct MenuContent: View {
     private func windowList(mic: Bool) -> some View {
         if !state.windows.isEmpty {
             Text("會議軟體")
-            ForEach(state.windows) { w in
+            // 螢幕編號可能跟視窗編號撞號，所以用整筆資料當識別
+            ForEach(state.windows, id: \.self) { w in
                 Button(w.label) { Task { await state.start(target: w, mic: mic) } }
             }
         }
@@ -107,6 +108,13 @@ struct MenuContent: View {
             Divider()
             Text("瀏覽器（截的是最前面那個分頁，會議分頁要留在前面）")
             ForEach(state.browserWindows) { w in
+                Button(w.label) { Task { await state.start(target: w, mic: mic) } }
+            }
+        }
+        if !state.screens.isEmpty {
+            Divider()
+            Text("整個螢幕（自己分享螢幕時選這個）")
+            ForEach(state.screens, id: \.self) { w in
                 Button(w.label) { Task { await state.start(target: w, mic: mic) } }
             }
         }

@@ -11,6 +11,8 @@ final class AppState: ObservableObject {
     @Published var windows: [CaptureTarget] = []
     @Published var otherWindows: [CaptureTarget] = []
     @Published var browserWindows: [CaptureTarget] = []
+    /// 沒被會議軟體分享的螢幕（正在分享的那個已經排在 windows 最前面）
+    @Published var screens: [CaptureTarget] = []
     private var windowTicker: Timer?
     @Published var startedAt: Date?
     @Published var slideCount = 0
@@ -107,12 +109,15 @@ final class AppState: ObservableObject {
     func refreshWindows() async {
         hasScreenPermission = CGPreflightScreenCaptureAccess()
         do {
-            windows = try await WindowFinder.candidates()
+            // 自己正在分享螢幕時，會議視窗顯示的是與會者、不是分享的內容，所以「截整個螢幕」排最前面（預設選它）
+            let allScreens = WindowFinder.screens()
+            windows = try await allScreens.filter(\.shared) + WindowFinder.candidates()
+            screens = allScreens.filter { !$0.shared }
             otherWindows = try await WindowFinder.allWindows()
-            browserWindows = try await WindowFinder.browserWindows().filter { b in !windows.contains { $0.id == b.id } }
+            browserWindows = try await WindowFinder.browserWindows().filter { b in !windows.contains { !$0.wholeScreen && $0.id == b.id } }
             hasScreenPermission = true
         } catch {
-            windows = []; otherWindows = []; browserWindows = []
+            windows = []; otherWindows = []; browserWindows = []; screens = []
             if !CGPreflightScreenCaptureAccess() { hasScreenPermission = false }
             else { warning = "找視窗失敗：\(error.localizedDescription)" }
         }
