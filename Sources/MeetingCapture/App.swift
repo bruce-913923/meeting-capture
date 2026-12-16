@@ -38,6 +38,7 @@ struct MenuContent: View {
         switch state.phase {
         case .recording:
             if let line = RecordingStatus.sourcesLine(physical: state.isPhysical, micOn: state.micOn) { Text(line) }
+            if let line = state.frameSourceLine { Text(line) }
             Button("結束擷取") { Task { await state.stop() } }
             if let dir = state.recordingDir {
                 Button("打開會議助手（重點整理＋問問題）") { state.openAssistant() }

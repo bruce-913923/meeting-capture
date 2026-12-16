@@ -95,6 +95,66 @@ final class ScreenShareTargetTests: XCTestCase {
         XCTAssertEqual(WindowFinder.screenTargets(screens: screens, windows: w).map(\.shared), [false, false])
     }
 
+    // MARK: 錄音中自動跟著分享切換（2026-12-16：實際流程是先加入會議開錄音，正式開始才分享；線上同事也會分享）
+
+    let teamsMainID: CGWindowID = 41434
+    var teamsWindowTarget: CaptureTarget {
+        CaptureTarget(id: teamsMainID, app: "Microsoft Teams", title: "Mobius 交接 | anonymous", size: CGSize(width: 1344, height: 840))
+    }
+    /// 沒人在分享、或同事在分享：會議主視窗在畫面上，沒有紅框
+    var notSharing: [W] {
+        [W(app: "Microsoft Teams", title: "Mobius 交接 | anonymous", layer: 0,
+           frame: CGRect(x: 80, y: 60, width: 1344, height: 840), onScreen: true, id: teamsMainID),
+         W(app: "Firefox", title: "Boards", layer: 0, frame: CGRect(x: 1512, y: 30, width: 1920, height: 1050), onScreen: true, id: 900)]
+    }
+
+    func testStartedOnTeamsWindowCapturesTheWindowWhileNotSharing() {
+        XCTAssertEqual(WindowFinder.source(for: teamsWindowTarget, screens: screens, windows: notSharing), .window(teamsMainID))
+    }
+
+    func testStartedOnTeamsWindowSwitchesToMyScreenWhenIStartSharing() {
+        XCTAssertEqual(WindowFinder.source(for: teamsWindowTarget, screens: screens, windows: sharingWithMainHidden), .screen(2))
+    }
+
+    func testStartedWhileSharingGoesBackToTeamsWindowWhenIStop() {
+        let started = WindowFinder.screenTargets(screens: screens, windows: sharingWithMainHidden)[0]
+        XCTAssertEqual(WindowFinder.source(for: started, screens: screens, windows: sharingWithMainHidden), .screen(2))
+        XCTAssertEqual(WindowFinder.source(for: started, screens: screens, windows: notSharing), .window(teamsMainID))
+    }
+
+    func testStartedWhileSharingKeepsTheScreenWhenNoMeetingWindowIsVisible() {
+        let started = WindowFinder.screenTargets(screens: screens, windows: sharingWithMainHidden)[0]
+        let w = [W(app: "Firefox", title: "Boards", layer: 0, frame: external.frame, onScreen: true, id: 900)]
+        XCTAssertEqual(WindowFinder.source(for: started, screens: screens, windows: w), .screen(2))
+    }
+
+    func testFollowsWhenISwitchToSharingTheOtherScreen() {
+        let w = [W(app: "Microsoft Teams ModuleHost", title: "Sharing Indicator", layer: 2147483631, frame: builtin.frame, onScreen: true)]
+        XCTAssertEqual(WindowFinder.source(for: teamsWindowTarget, screens: screens, windows: w), .screen(1))
+    }
+
+    func testScreenPickedByHandNeverSwitches() {
+        // 從「整個螢幕」手動選的（例如會議室接螢幕的實體會議）照使用者選的截
+        let manual = WindowFinder.screenTargets(screens: screens, windows: notSharing).first { $0.id == 1 }!
+        XCTAssertEqual(WindowFinder.source(for: manual, screens: screens, windows: sharingWithMainHidden), .screen(1))
+    }
+
+    func testWindowOfAnotherAppNeverSwitches() {
+        // 從「其他視窗」「瀏覽器」選的不是會議軟體的視窗，照使用者選的截
+        let firefox = CaptureTarget(id: 900, app: "Firefox", title: "Firefox：Boards", size: CGSize(width: 1920, height: 1050))
+        XCTAssertEqual(WindowFinder.source(for: firefox, screens: screens, windows: sharingWithMainHidden), .window(900))
+    }
+
+    // MARK: 選單上顯示現在截的是哪裡
+
+    func testSourceLineSaysWhichPictureIsBeingCaptured() {
+        XCTAssertEqual(RecordingStatus.frameSourceLine(follows: true, source: .screen(2)), "🖥 正在截：你分享的螢幕（停止分享會自動切回會議視窗）")
+        XCTAssertEqual(RecordingStatus.frameSourceLine(follows: true, source: .window(1)), "正在截：會議視窗（你開始分享螢幕會自動改截螢幕）")
+        XCTAssertEqual(RecordingStatus.frameSourceLine(follows: false, source: .screen(2)), "正在截：整個螢幕")
+        XCTAssertNil(RecordingStatus.frameSourceLine(follows: false, source: .window(1)))
+        XCTAssertNil(RecordingStatus.frameSourceLine(follows: true, source: nil))
+    }
+
     // MARK: 跟一般視窗分得開
 
     func testScreenTargetNeverEqualsAWindowWithTheSameNumber() {

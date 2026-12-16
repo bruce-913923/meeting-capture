@@ -16,6 +16,8 @@ final class AppState: ObservableObject {
     private var windowTicker: Timer?
     @Published var startedAt: Date?
     @Published var slideCount = 0
+    /// 錄音中選單第二行：現在截的是哪裡（自動跟著分享切換時才有）
+    @Published var frameSourceLine: String?
     /// 最近 10 秒有錄到聲音（不是「錄到過一次」就一直亮著）
     @Published var hearingAudio = false
     /// 這場是否曾經錄到聲音，用來區分「還沒收到」和「中途沒聲音」
@@ -162,7 +164,7 @@ final class AppState: ObservableObject {
             s.onSegmentClosed = { [weak self] url in Task { @MainActor in self?.enqueue(.segment(dir: dir, file: url)) } }
             s.onDraftClosed = { [weak self] url in Task { @MainActor in self?.enqueue(.draft(dir: dir, file: url)) } }
             try await s.start()
-            session = s; startedAt = Date(); slideCount = 0; hearingAudio = false; everHeardAudio = false; silentSeconds = 0; warning = nil; micOn = false
+            session = s; startedAt = Date(); slideCount = 0; frameSourceLine = nil; hearingAudio = false; everHeardAudio = false; silentSeconds = 0; warning = nil; micOn = false
             phase = .recording
             isPhysical = physical
             if mic && !physical {
@@ -177,6 +179,7 @@ final class AppState: ObservableObject {
                 Task { @MainActor in
                     guard let self, let s = self.session else { return }
                     self.slideCount = s.slideCount
+                    self.frameSourceLine = RecordingStatus.frameSourceLine(follows: s.followsSharing, source: s.frameSource)
                     // 「有收到聲音」看最近 10 秒的實際音量，不是錄到過一次就一直亮著
                     let last = s.audioLastSoundAt
                     let now = Date()

@@ -19,6 +19,15 @@ struct CaptureTarget: Identifiable, Hashable {
     var label: String {
         "\(wholeScreen ? screenName : (title.isEmpty ? "(無標題)" : title))  \(Int(size.width))×\(Int(size.height))"
     }
+    /// 錄音中自動跟著分享切換：選的是會議軟體的視窗，或開始時就認出正在分享的螢幕。
+    /// 手動從「整個螢幕」「瀏覽器」「其他視窗」選的，照使用者選的截，不自動換。
+    var followsSharing: Bool { wholeScreen ? shared : WindowFinder.isMeetingApp(app) }
+}
+
+/// 這一次截圖要截哪裡
+enum FrameSource: Equatable {
+    case window(CGWindowID)
+    case screen(CGDirectDisplayID)
 }
 
 enum WindowFinder {
@@ -71,6 +80,7 @@ enum WindowFinder {
         let layer: Int
         let frame: CGRect
         let onScreen: Bool
+        var id: CGWindowID = 0
     }
 
     struct ScreenInfo {
@@ -79,8 +89,32 @@ enum WindowFinder {
         let builtin: Bool
     }
 
-    private static func isMeetingApp(_ name: String) -> Bool {
+    static func isMeetingApp(_ name: String) -> Bool {
         appKeywords.contains { name.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// 會議軟體蓋在這個螢幕上、跟螢幕一樣大的浮層（Teams 分享螢幕時的紅框）；沒有就是沒在分享這個螢幕
+    private static func sharingOverlay(on s: ScreenInfo, windows: [WindowInfo]) -> WindowInfo? {
+        windows.first { w in
+            w.onScreen && w.layer > 0 && isMeetingApp(w.app)
+                && abs(w.frame.minX - s.frame.minX) <= 2 && abs(w.frame.minY - s.frame.minY) <= 2
+                && abs(w.frame.width - s.frame.width) <= 2 && abs(w.frame.height - s.frame.height) <= 2
+        }
+    }
+
+    /// 錄音中每次截圖前判斷這次要截哪裡：
+    /// 自己正在分享螢幕就截那個螢幕（會議視窗這時被收起來，叫回來也只有與會者頭像）；
+    /// 沒在分享就截會議視窗（同事分享的內容在裡面，簡報區也切得準）。
+    static func source(for target: CaptureTarget, screens: [ScreenInfo], windows: [WindowInfo]) -> FrameSource {
+        let chosen: FrameSource = target.wholeScreen ? .screen(target.id) : .window(target.id)
+        guard target.followsSharing else { return chosen }
+        if let s = screens.first(where: { sharingOverlay(on: $0, windows: windows) != nil }) { return .screen(s.id) }
+        guard target.wholeScreen else { return chosen }
+        // 開始擷取時已經在分享、現在停止了：回到畫面上最大的會議視窗；找不到就繼續截原本的螢幕
+        let meeting = windows.filter {
+            $0.onScreen && $0.layer == 0 && isMeetingApp($0.app) && $0.frame.width > 400 && $0.frame.height > 300
+        }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+        return meeting.map { .window($0.id) } ?? chosen
     }
 
     /// 每個螢幕一個「截整個螢幕」的目標；會議軟體正在分享的那個排最前面並標出來。
@@ -88,11 +122,7 @@ enum WindowFinder {
     static func screenTargets(screens: [ScreenInfo], windows: [WindowInfo]) -> [CaptureTarget] {
         let meeting = meetingTitle(windows: windows)
         let targets = screens.map { s -> CaptureTarget in
-            let overlay = windows.first { w in
-                w.onScreen && w.layer > 0 && isMeetingApp(w.app)
-                    && abs(w.frame.minX - s.frame.minX) <= 2 && abs(w.frame.minY - s.frame.minY) <= 2
-                    && abs(w.frame.width - s.frame.width) <= 2 && abs(w.frame.height - s.frame.height) <= 2
-            }
+            let overlay = sharingOverlay(on: s, windows: windows)
             let shared = overlay != nil
             // 浮層常是輔助程式的（Microsoft Teams ModuleHost），app 名稱取同一套會議軟體裡最短的那個
             let app = overlay.map { o in
@@ -120,6 +150,18 @@ enum WindowFinder {
     }
 
     static func screens() -> [CaptureTarget] {
+        let now = live()
+        return screenTargets(screens: now.screens, windows: now.windows)
+    }
+
+    static func currentSource(for target: CaptureTarget) -> FrameSource {
+        guard target.followsSharing else { return target.wholeScreen ? .screen(target.id) : .window(target.id) }
+        let now = live()
+        return source(for: target, screens: now.screens, windows: now.windows)
+    }
+
+    /// 現在的螢幕與所有視窗（包含不在畫面上的）
+    private static func live() -> (screens: [ScreenInfo], windows: [WindowInfo]) {
         var count: UInt32 = 0
         CGGetActiveDisplayList(0, nil, &count)
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
@@ -131,9 +173,10 @@ enum WindowFinder {
             return WindowInfo(app: w[kCGWindowOwnerName as String] as? String ?? "",
                               title: w[kCGWindowName as String] as? String ?? "",
                               layer: w[kCGWindowLayer as String] as? Int ?? 0, frame: b,
-                              onScreen: w[kCGWindowIsOnscreen as String] as? Bool ?? false)
+                              onScreen: w[kCGWindowIsOnscreen as String] as? Bool ?? false,
+                              id: CGWindowID(w[kCGWindowNumber as String] as? Int ?? 0))
         }
-        return screenTargets(screens: screens, windows: windows)
+        return (Array(screens), windows)
     }
 }
 

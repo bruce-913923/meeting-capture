@@ -139,6 +139,9 @@ final class FrameCapture {
     private var task: Task<Void, Never>?
     var slideCount: Int { processor.slideCount }
     var onError: ((String) -> Void)?
+    /// 最近一次截的是哪裡（還沒截到是 nil）
+    private(set) var source: FrameSource?
+    var followsSharing: Bool { target.followsSharing }
 
     init(dir: URL, target: CaptureTarget, interval: TimeInterval = 4) {
         self.target = target; self.interval = interval
@@ -167,8 +170,16 @@ final class FrameCapture {
     }
 
     private func tick() async throws {
-        if target.wholeScreen { return try await tickScreen() }
-        guard let win = try await WindowFinder.scWindow(id: target.id) else { throw CaptureError.noWindow }
+        let src = WindowFinder.currentSource(for: target)
+        switch src {
+        case .screen(let id): try await captureScreen(id)
+        case .window(let id): try await captureWindow(id)
+        }
+        source = src
+    }
+
+    private func captureWindow(_ id: CGWindowID) async throws {
+        guard let win = try await WindowFinder.scWindow(id: id) else { throw CaptureError.noWindow }
         let filter = SCContentFilter(desktopIndependentWindow: win)
         let cfg = SCStreamConfiguration()
         let scale = CGFloat(filter.pointPixelScale)
@@ -180,9 +191,9 @@ final class FrameCapture {
     }
 
     /// 截整個螢幕（自己分享螢幕時）：本 app 的視窗（會議助手面板）和會議軟體蓋在上面的浮層（分享紅框、控制列）不截進去
-    private func tickScreen() async throws {
+    private func captureScreen(_ id: CGDirectDisplayID) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first(where: { $0.displayID == target.id }) else { throw CaptureError.noDisplay }
+        guard let display = content.displays.first(where: { $0.displayID == id }) else { throw CaptureError.noDisplay }
         let me = Bundle.main.bundleIdentifier
         let skip = content.windows.filter { w in
             guard let app = w.owningApplication else { return false }

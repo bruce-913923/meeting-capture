@@ -81,6 +81,9 @@ final class CaptureSession {
         }
     }
     var slideCount: Int { frames?.slideCount ?? 0 }
+    /// 最近一次截的是哪裡、會不會自動跟著分享切換（選單要顯示）
+    var frameSource: FrameSource? { frames?.source }
+    var followsSharing: Bool { frames?.followsSharing ?? false }
 
     func start() async throws {
         try await audio.start()

@@ -10,6 +10,17 @@ enum RecordingStatus {
         return micOn ? "🎙 正在錄：會議聲音＋我的麥克風" : "正在錄：只有會議聲音（你這邊講的話不會錄到）"
     }
 
+    /// 選單第二行：現在截的是哪裡。會自動跟著分享切換時才需要講；使用者自己選定一個視窗就不用再講一次
+    static func frameSourceLine(follows: Bool, source: FrameSource?) -> String? {
+        switch (follows, source) {
+        case (_, nil): return nil
+        case (true, .screen): return "🖥 正在截：你分享的螢幕（停止分享會自動切回會議視窗）"
+        case (true, .window): return "正在截：會議視窗（你開始分享螢幕會自動改截螢幕）"
+        case (false, .screen): return "正在截：整個螢幕"
+        case (false, .window): return nil
+        }
+    }
+
     /// 選單列圖示：分享螢幕時 macOS 不顯示通知，圖示是唯一一直看得到的地方
     static func menuBarSymbol(recording: Bool, physical: Bool, micOn: Bool) -> String {
         guard recording else { return "waveform.circle" }

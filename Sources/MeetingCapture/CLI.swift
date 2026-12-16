@@ -8,7 +8,7 @@ import Foundation
 ///   MeetingCapture --cli plan <會議資料夾> [skill 路徑或 builtin] [claude|codex]
 ///   MeetingCapture --cli execute <會議資料夾> <skill> <provider> <答案 JSON>
 ///   MeetingCapture --cli detect <截圖檔>
-///   MeetingCapture --cli record <輸出根目錄> <秒數> [mic] [screen]   （實際錄幾秒；加 mic 就跟選單「我會發言」一樣，一開始就連麥克風一起錄；加 screen 就截整個螢幕）
+///   MeetingCapture --cli record <輸出根目錄> <秒數> [mic] [screen]   （實際錄幾秒；加 mic 就跟選單「我會發言」一樣，一開始就連麥克風一起錄；加 screen 就截整個螢幕；不加時選到會議軟體的視窗會自動跟著分享切換）
 ///   MeetingCapture --cli targets   （列出選單「開始擷取」會出現的項目）
 enum CLI {
     static func runIfRequested() {
