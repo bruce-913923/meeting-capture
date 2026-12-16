@@ -29,6 +29,13 @@ struct SettingsView: View {
                     Toggle("錄音中就開始轉文字", isOn: $state.settings.liveTranscribe)
                     Text("每段錄音完成就先轉，另外每 2 分鐘轉一份即時草稿（會議助手用）。結束後只剩最後一段要轉。關掉的話，結束後才整場一起轉。").font(.caption).foregroundStyle(.secondary)
                 }
+                if state.settings.engine.needsPython {
+                    Toggle("另外產生分人逐字稿（標出誰講的）", isOn: $state.settings.speakerLabels)
+                    if state.settings.speakerLabels {
+                        TextField("分人模型", text: $state.settings.speakerModel)
+                    }
+                    Text("同一支麥克風多人輪流講、線上會議多位與會者，都會標成說話者 1、2、3。每段錄音完成就先處理，結束後只剩最後一段；10 分鐘的錄音約要 1～2 分鐘。用上面同一個 Python 環境（要有 mlx-audio 和 jinja2），原本的逐字稿照舊保留。").font(.caption).foregroundStyle(.secondary)
+                }
                 HStack {
                     Button(testing ? "測試中…" : "用一段中文測試音檔試跑") {
                         testing = true; testResult = ""

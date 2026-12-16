@@ -112,7 +112,7 @@ Qwen3-ASR 的 Python 環境建法（放在 Application Support，跟 app 設定�
 
 ```bash
 python3.13 -m venv ~/Library/Application\ Support/MeetingCapture/qwen-venv
-~/Library/Application\ Support/MeetingCapture/qwen-venv/bin/pip install "mlx-audio[stt]==0.5.0" opencc-python-reimplemented
+~/Library/Application\ Support/MeetingCapture/qwen-venv/bin/pip install "mlx-audio[stt]==0.5.0" opencc-python-reimplemented jinja2
 ```
 
 | 引擎 | 需要什麼 |
@@ -122,6 +122,26 @@ python3.13 -m venv ~/Library/Application\ Support/MeetingCapture/qwen-venv
 | faster-whisper | CTranslate2 模型資料夾＋裝了 `faster_whisper` 的 Python |
 | 自訂指令 | 任何能吃音檔吐文字的工具，例如 `whisper-cli -m {model} -f {audio} -otxt -of {out}` |
 | macOS 內建 | 不用裝任何東西，準確度較低 |
+
+## 分人逐字稿（誰講的）
+
+設定 › 轉文字 ›「另外產生分人逐字稿」，預設開。同一支麥克風多人輪流講、線上會議多位與會者，都會標成說話者 1、2、3，整理時比較不會把不同人的意見混在一起。
+
+- 多產兩份檔：`transcript-speakers.txt`（電腦播出的聲音，標「說話者 N」）、`transcript-mic-speakers.txt`（麥克風，標「現場 N」），每行 `[時:分:秒] 說話者1：文字`。兩路各自編號。
+- 原本的 `transcript.txt` 照舊保留。整理時 AI 用分人版分辨誰的意見，字句有出入時兩份對照。
+- 編號是自動分的，不知道名字。整理時 AI 會從自我介紹、互相稱呼和會議說明判斷是誰，判斷不出來就用代稱。
+- 每段錄音（10 分鐘）完成就先處理，約要 1～2 分鐘；會議結束後只剩最後一段，整理視窗等它好了才跳出來。匯入的錄影要從頭處理，每小時約多 10 分鐘。處理的那一兩分鐘，會議助手的即時逐字稿會晚一點更新。
+- 處理失敗不會擋住原本的逐字稿與整理，只是那場沒有分人版。
+
+模型是 MOSS-Transcribe-Diarize（一個模型同時轉文字、分人、標時間），跟 Qwen3-ASR 共用同一個 Python 環境，要多裝 `jinja2`；模型約 1.4 GB，第一次用會自動下載。人名靠「常用詞彙」：詞彙表有的名字才轉得對。
+
+已知限制：
+
+- 只在 3 個人、36 分鐘以內的會議驗證過；人更多、會議更長時準不準還沒測。
+- 整段沒聲音的那一路（例如實體會議時的電腦聲音）不會產生分人逐字稿。
+- 整場都沒說過一句 1 秒以上的話的人不編號：只有「嗯」「對」這類附和聲的句子會略過，有內容的標成「現場？」。這種聲音沒有樣本可以比對，模型也常把大家的附和聲歸成同一個「人」。
+- 用喇叭開會時麥克風會收到遠端的聲音，「現場」那份會出現線上的人；以「說話者」那份為準。
+- 對舊的會議補做：`$APP --cli speakers <會議資料夾>`，或選單「整理會議 › 重新轉文字」。
 
 ## 會議資料夾
 
@@ -133,6 +153,7 @@ python3.13 -m venv ~/Library/Application\ Support/MeetingCapture/qwen-venv
 - `slides/`：自動切出的簡報區；`slides/index.json` 記錄哪些頁切不出來、只存了原圖
 - `captions.txt`：畫面字幕辨識（附時間）
 - `transcript.txt`、`transcript-mic.txt`：轉文字結果
+- `transcript-speakers.txt`、`transcript-mic-speakers.txt`：分人逐字稿（有開才有）；`audio/`、`mic/` 裡同名的 `.spk.json` 是每段的分人結果
 - `live/`、`live-transcript.txt`：只在錄音中存在。每 2 分鐘一份、前後重疊 5 秒的草稿音檔與拼好的即時逐字稿（會議助手用），正式逐字稿轉好後自動刪除
 - `notes.md`：你寫的會議說明；`request.md`：上次的整理要求
 - `assistant.md`、`assistant.json`：會議助手的重點與討論紀錄
@@ -150,11 +171,12 @@ $APP --cli mcp            # 列出命令列 claude 的連線與工具名稱前�
 $APP --cli plan <會議資料夾> [builtin|SKILL.md 路徑] [claude|codex]
 $APP --cli execute <會議資料夾> <skill> <provider> '<答案 JSON>'
 $APP --cli live <會議資料夾>        # 模擬錄音中：轉草稿與段落，印出即時逐字稿
+$APP --cli speakers <會議資料夾> [fresh]   # 補做分人逐字稿；處理過的段落不重做，加 fresh 就全部重做
 $APP --cli assistant <會議資料夾> [問題]   # 會議助手整理一次（會呼叫 AI），可再問一題
 $APP --cli discuss-script <會議資料夾> [替代執行檔]   # 只產生討論用的終端機腳本，不開視窗
 ```
 
 ## 已知限制與待做
 
-- 講者分離（同一支麥克風有多人輪流說話時分出 A、B、C）尚未實作，規劃做成可替換的模組。
+- 分人逐字稿只在 3 個人、36 分鐘以內的會議驗證過，其他限制見「分人逐字稿」一節。
 - 命令列的 `claude` 要自己登入並授權 Notion 連線，桌面 app 的連線不共用。

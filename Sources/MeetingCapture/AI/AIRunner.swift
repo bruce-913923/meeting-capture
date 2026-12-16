@@ -40,7 +40,7 @@ enum AIRunner {
     static func plan(dir: URL, skill: SkillInfo, context: RunContext, settings: Settings) async throws -> PlanResponse {
         let prompt = """
         你是「會議擷取 app」的大腦。會議資料夾在：\(dir.path)
-        裡面有 meta.json（標題、時間）、notes.md（使用者寫的會議說明，有的話）、transcript.txt（電腦播出聲音的語音轉文字，主要來源）、transcript-mic.txt（有的話：\(Prompts.micTranscript)）、captions.txt（會議軟體字幕 OCR，品質較差，可對照講者姓名）、slides/（換頁時切出的簡報圖，slides/index.json 有對照）、frames/（整個視窗原圖）。
+        裡面有 meta.json（標題、時間）、notes.md（使用者寫的會議說明，有的話）、transcript.txt（電腦播出聲音的語音轉文字，主要來源）、transcript-mic.txt（有的話：\(Prompts.micTranscript)）、captions.txt（會議軟體字幕 OCR，品質較差，可對照講者姓名）、slides/（換頁時切出的簡報圖，slides/index.json 有對照）、frames/（整個視窗原圖）。\(Speakers.promptNote(dir: dir))
 
         使用者選的整理方式：\(skillLine(skill, context))
 
@@ -57,7 +57,7 @@ enum AIRunner {
     static func execute(dir: URL, skill: SkillInfo, answers: [String: String], context: RunContext, settings: Settings) async throws -> ExecuteResponse {
         let answerText = answers.map { "- \($0.key)：\($0.value)" }.sorted().joined(separator: "\n")
         let prompt = """
-        你是「會議擷取 app」的大腦。會議資料夾在：\(dir.path)（說明同規劃階段：meta.json、notes.md、transcript.txt、transcript-mic.txt、captions.txt、slides/、frames/）。
+        你是「會議擷取 app」的大腦。會議資料夾在：\(dir.path)（說明同規劃階段：meta.json、notes.md、transcript.txt、transcript-mic.txt、captions.txt、slides/、frames/）。\(Speakers.promptNote(dir: dir))
 
         整理方式：\(skillLine(skill, context))
 

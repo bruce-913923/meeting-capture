@@ -59,6 +59,8 @@ enum Discussion {
         }
         if has("transcript.txt") { files.append("- transcript.txt：電腦播出的聲音（線上與會者）的逐字稿，每行「[時:分:秒] 文字」") }
         if has("transcript-mic.txt") { files.append("- transcript-mic.txt：\(Prompts.micTranscript)") }
+        let speakers = Speakers.promptNote(dir: dir)
+        if !speakers.isEmpty { files.append("- " + speakers) }
         if has("captions.txt") { files.append("- captions.txt：會議軟體畫面上的字幕辨識，可和逐字稿對照") }
         if has("slides") { files.append("- slides/：換頁時截下的簡報圖（slides/index.json 有每頁的時間）") }
         if has("frames") { files.append("- frames/：換頁時整個會議視窗的原圖") }

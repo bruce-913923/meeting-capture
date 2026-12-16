@@ -51,6 +51,9 @@ struct FinishView: View {
             HStack(spacing: 12) {
                 Text(fileStatus("transcript.txt", "電腦聲音逐字稿"))
                 Text(fileStatus("transcript-mic.txt", "麥克風逐字稿"))
+                if Speakers.enabled(state.settings) || Speakers.hasTranscript(dir: dir) {
+                    Text("分人逐字稿 \(Speakers.hasTranscript(dir: dir) ? "✓" : "✗")")
+                }
                 Text(fileStatus("captions.txt", "字幕"))
                 Text("簡報 \(countFiles("slides", ext: "jpg")) 張")
                 Button("打開資料夾") { state.openFolder(dir) }.buttonStyle(.link)

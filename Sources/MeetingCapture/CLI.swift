@@ -4,6 +4,7 @@ import Foundation
 ///   MeetingCapture --cli test-transcribe
 ///   MeetingCapture --cli transcribe <會議資料夾>
 ///   MeetingCapture --cli live <會議資料夾>   （模擬錄音中：轉草稿與最後一段以外的段落，印出即時逐字稿）
+///   MeetingCapture --cli speakers <會議資料夾> [fresh]   （補做分人逐字稿；處理過的檔不重做，加 fresh 就全部重做）
 ///   MeetingCapture --cli skills
 ///   MeetingCapture --cli plan <會議資料夾> [skill 路徑或 builtin] [claude|codex]
 ///   MeetingCapture --cli execute <會議資料夾> <skill> <provider> <答案 JSON>
@@ -41,6 +42,16 @@ enum CLI {
                 print(r.ok ? "OK" : "FAIL", r.message)
             case "transcribe":
                 try await Transcriber.transcribe(dir: URL(fileURLWithPath: args[0]), settings: settings)
+                print("OK")
+            case "speakers":
+                let dir = URL(fileURLWithPath: args[0])
+                if args.contains("fresh") { Speakers.clear(dir: dir) }
+                for f in Speakers.pending(dir: dir) {
+                    let t = Date()
+                    if let e = await Speakers.process(file: f, settings: settings) { print("FAIL", f.lastPathComponent, e) }
+                    else { print("done", f.deletingLastPathComponent().lastPathComponent + "/" + f.lastPathComponent, Int(Date().timeIntervalSince(t)), "秒") }
+                }
+                Speakers.assemble(dir: dir, settings: settings)
                 print("OK")
             case "live":
                 let dir = URL(fileURLWithPath: args[0])

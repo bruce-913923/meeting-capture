@@ -60,6 +60,10 @@ struct Settings: Codable, Equatable {
     var assistantModel: String = "haiku"
     /// 你的名字：會議助手「有人提到我嗎」用
     var myName: String = ""
+    /// 分人逐字稿：另外產生一份標出誰講的逐字稿（要 Python 環境裡有 mlx-audio）
+    var speakerLabels: Bool = true
+    /// 分人用的模型（Hugging Face 名稱或本機資料夾）
+    var speakerModel: String = "kuotient/MOSS-Transcribe-Diarize-MLX-8bit"
 
     /// 舊版設定檔少了新欄位時用預設值補上
     init(from decoder: Decoder) throws {
@@ -78,6 +82,7 @@ struct Settings: Codable, Equatable {
         glossary = v(.glossary, glossary)
         liveTranscribe = v(.liveTranscribe, liveTranscribe)
         assistantModel = v(.assistantModel, assistantModel); myName = v(.myName, myName)
+        speakerLabels = v(.speakerLabels, speakerLabels); speakerModel = v(.speakerModel, speakerModel)
     }
 
     static var fileURL: URL {

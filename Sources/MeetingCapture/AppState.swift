@@ -41,9 +41,11 @@ final class AppState: ObservableObject {
     enum TJob: Equatable {
         case draft(dir: URL, file: URL)
         case segment(dir: URL, file: URL)
+        /// 分人逐字稿：同一路要照時間順序處理（後面的檔用前面的人當聲音樣本），所以排在逐段轉文字之後、依加入順序跑
+        case speakers(dir: URL, file: URL)
         case full(dir: URL, fresh: Bool)
-        var dir: URL { switch self { case .draft(let d, _), .segment(let d, _), .full(let d, _): return d } }
-        var rank: Int { switch self { case .draft: return 0; case .segment: return 1; case .full: return 2 } }
+        var dir: URL { switch self { case .draft(let d, _), .segment(let d, _), .speakers(let d, _), .full(let d, _): return d } }
+        var rank: Int { switch self { case .draft: return 0; case .segment: return 1; case .speakers: return 2; case .full: return 3 } }
         var isFull: Bool { if case .full = self { return true }; return false }
     }
     @Published var jobs: [TJob] = []
@@ -161,7 +163,13 @@ final class AppState: ObservableObject {
             let s = try CaptureSession(target: t, settings: settings)
             s.onError = { [weak self] msg in Task { @MainActor in self?.warning = msg } }
             let dir = s.dir
-            s.onSegmentClosed = { [weak self] url in Task { @MainActor in self?.enqueue(.segment(dir: dir, file: url)) } }
+            s.onSegmentClosed = { [weak self] url in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.enqueue(.segment(dir: dir, file: url))
+                    if Speakers.enabled(self.settings) { self.enqueue(.speakers(dir: dir, file: url)) }
+                }
+            }
             s.onDraftClosed = { [weak self] url in Task { @MainActor in self?.enqueue(.draft(dir: dir, file: url)) } }
             try await s.start()
             session = s; startedAt = Date(); slideCount = 0; frameSourceLine = nil; hearingAudio = false; everHeardAudio = false; silentSeconds = 0; warning = nil; micOn = false
@@ -308,12 +316,20 @@ final class AppState: ObservableObject {
                 let ok = await Transcriber.runLive(file: file, dir: dir, settings: s)
                 if !ok, case .segment = job { warning = "會議中轉文字失敗一段，結束後會再轉一次" }
                 runningJob = nil
+            case .speakers(_, let file):
+                // 分人失敗不擋後面：原本的逐字稿照常產生，整理時只是沒有分人版
+                if let e = await Speakers.process(file: file, settings: s) { warning = "分人逐字稿有一段沒處理成功：\(e.suffix(160))" }
+                runningJob = nil
             case .full(let dir, let fresh):
                 // 逐檔轉的引擎：拆成一段一段排隊，中間可以插入會議中的草稿
-                let todo = expanded.contains(dir) ? [] : await Transcriber.pending(dir: dir, settings: s, fresh: fresh)
-                if !todo.isEmpty {
+                let first = !expanded.contains(dir)
+                let todo = first ? await Transcriber.pending(dir: dir, settings: s, fresh: fresh) : []
+                if first && fresh { Speakers.clear(dir: dir) }
+                let spk = first && Speakers.enabled(s) ? Speakers.pending(dir: dir) : []
+                if !todo.isEmpty || !spk.isEmpty {
                     expanded.insert(dir)
                     jobs.append(contentsOf: todo.map { TJob.segment(dir: dir, file: $0) })
+                    jobs.append(contentsOf: spk.map { TJob.speakers(dir: dir, file: $0) })
                     jobs.append(.full(dir: dir, fresh: false))
                     runningJob = nil
                     continue
@@ -322,6 +338,7 @@ final class AppState: ObservableObject {
                 var failure: String?
                 do { try await Transcriber.transcribe(dir: dir, settings: s) }
                 catch { failure = error.localizedDescription }
+                if Speakers.enabled(s) { Speakers.assemble(dir: dir, settings: s) }
                 if failure == nil { Transcriber.clearLive(dir: dir) }
                 runningJob = nil
                 finished(dir: dir, failure: failure)
