@@ -168,8 +168,7 @@ import argparse, json, os, re, shutil, subprocess, sys, time, wave
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", required=True)
-ap.add_argument("--hint", default="")   # 常用詞彙，用「、」分隔
-ap.add_argument("--job", required=True)   # {"audio": 音檔, "anchors": [{"speaker": 1, "pieces": [{"file", "start", "end"}]}], "work": 暫存資料夾}
+ap.add_argument("--job", required=True)   # {"audio": 音檔, "start": 從第幾秒開始, "anchors": [{"speaker": 1, "pieces": [{"file", "start", "end"}]}], "hotwords": [常用詞彙], "work": 暫存資料夾}
 ap.add_argument("--out", required=True)
 a = ap.parse_args()
 
@@ -181,7 +180,9 @@ FF = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
 def decode(path, start=None, end=None):
     cmd = [FF, "-v", "error"]
     if start is not None:
-        cmd += ["-ss", f"{start:.3f}", "-t", f"{end - start:.3f}"]
+        cmd += ["-ss", f"{start:.3f}"]
+    if end is not None:
+        cmd += ["-t", f"{end - (start or 0):.3f}"]
     cmd += ["-i", path, "-f", "s16le", "-ac", "1", "-ar", str(SR), "-"]
     return np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, dtype=np.int16)
 
@@ -207,9 +208,9 @@ for an in job.get("anchors", []):
         parts.append(gap(0.8)); n += int(0.8 * SR)
 prefix = n / SR
 
-body = decode(job["audio"])
+body = decode(job["audio"], float(job.get("start") or 0) or None)   # 模型上一輪沒轉完時，從停住的地方開始
 audio = np.concatenate(parts + [body]) if parts else body
-result = {"prefix": prefix, "windows": windows, "segments": [], "duration": len(body) / SR}
+result = {"prefix": prefix, "windows": windows, "segments": [], "duration": len(body) / SR, "lastSound": 0.0}
 
 def finish():
     with open(a.out, "w", encoding="utf-8") as fh:
@@ -227,8 +228,11 @@ def frames_db(x, frame=0.1):
     e = np.sqrt(np.mean(x[:k * f].astype(np.float32).reshape(k, f) ** 2, axis=1))
     return 20 * np.log10(np.maximum(e, 1e-3) / 32768.0)
 
-if len(body) < SR // 2 or frames_db(body).max() < SILENT_DB:   # 不到半秒，或整段沒聲音
+BODY_DB = frames_db(body)
+if len(body) < SR // 2 or BODY_DB.max() < SILENT_DB:   # 不到半秒，或整段沒聲音
     finish()
+# 最後有聲音的時間：模型轉到的地方比這裡早很多，就是沒轉完（外面會從停住的地方接著跑）
+result["lastSound"] = float((np.nonzero(BODY_DB >= SILENT_DB)[0][-1] + 1) * 0.1)
 
 LEVEL = frames_db(audio)
 def has_sound(start, end):
@@ -244,23 +248,63 @@ from mlx_audio.stt.utils import load_model
 from mlx_audio.stt.models.moss_transcribe_diarize.moss_transcribe_diarize import DEFAULT_PROMPT
 import opencc
 
-HINT = a.hint.strip()
-words = [w for w in re.split(r"[、,，\s]+", HINT) if w][:60]
+# 一個詞裡可以有空白（human in the loop）：詞由外面切好傳進來，這裡不再切
+words = [str(w).strip() for w in job.get("hotwords", []) if str(w).strip()][:60]
+HINT = "、".join(words)
 # 講得很密的會議室 10 分鐘約 5,700 個 token（每秒 9.4 個）；上限抓寬，免得尾巴被切掉
-kw = dict(max_tokens=int(len(audio) / SR * 25) + 512, temperature=0.0)
-if words:
-    # 只給 hotwords 不給 prompt，預設的「標出說話者」指示會被蓋掉，輸出就沒有分人
-    kw.update(prompt=DEFAULT_PROMPT, hotwords=words)
+CAP = int(len(audio) / SR * 25) + 512
+
+def stuck(tokens, tail=64, period=8):
+    """最後 tail 個 token 是同一小段（最長 period 個 token）一直重複：模型卡住了。回傳那一小段的長度，沒卡住回 0"""
+    if len(tokens) < tail + period:
+        return 0
+    for p in range(1, period + 1):
+        if tokens[-tail:] == tokens[-tail - p:-p]:
+            return p
+    return 0
+
+def drop_loop(tokens, p):
+    """把結尾重複的那一串整個拿掉，只留前面正常的"""
+    i = len(tokens) - p
+    while i - p >= 0 and tokens[i - p:i] == tokens[i:i + p]:
+        i -= p
+    return tokens[:i]
+
+def run_model(model):
+    """邊產生邊看有沒有卡在重複同一個字。實測吵雜的錄音會卡住，不停下來就會把 token 用完、白跑六分鐘。
+    卡住就停，外面會從停住的地方接著跑。回傳 (每一句, 有沒有卡住)"""
+    try:
+        from mlx_audio.lm.sample_utils import make_sampler
+        from mlx_audio.stt.utils import merge_hotwords
+        # 給常用詞彙時要連預設的提示一起給，否則「標出說話者」的指示會被蓋掉，輸出就沒有分人
+        prompt = merge_hotwords(DEFAULT_PROMPT, words) if words else None
+        tokens, loop = [], 0
+        for token, _ in model.stream_generate(wav, max_tokens=CAP, sampler=make_sampler(0.0), prompt=prompt):
+            tokens.append(int(token))
+            if len(tokens) % 16 == 0:
+                loop = stuck(tokens)
+                if loop:
+                    break
+        if loop:
+            tokens = drop_loop(tokens, loop)
+        text = model._tokenizer.decode(tokens, skip_special_tokens=True).strip()
+        return model._parse_segments(text, len(audio) / SR), bool(loop)
+    except (AttributeError, TypeError, ImportError):
+        # mlx-audio 換版、內部介面不一樣時退回一次跑完（卡住時會比較久，但結果一樣由外面接著跑）
+        kw = dict(max_tokens=CAP, temperature=0.0)
+        if words:
+            kw.update(prompt=DEFAULT_PROMPT, hotwords=words)
+        return (getattr(model.generate(wav, **kw), "segments", None) or []), False
 
 model = load_model(a.model)
 cc = opencc.OpenCC("s2tw")   # 模型輸出簡體；只換字形、不改用詞
 t0 = time.time()
-r = model.generate(wav, **kw)
+segments, result["stuck"] = run_model(model)
 result["seconds"] = round(time.time() - t0, 1)
 
 _LOOP = re.compile(r"(.{1,8}?)\1{3,}")
 _TAG = re.compile(r"\[(?:S\d+|\d+(?:\.\d+)?)\]")
-for s in (getattr(r, "segments", None) or []):
+for s in segments:
     label = s.get("speaker_id") or "S00"
     text = (s.get("text") or "").strip()
     if text.startswith(f"[{label}]"):

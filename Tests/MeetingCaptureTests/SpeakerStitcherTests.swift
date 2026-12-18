@@ -82,6 +82,103 @@ final class SpeakerStitcherTests: XCTestCase {
         XCTAssertEqual(r.segments.count, 5)
     }
 
+    // MARK: 模型沒轉完就接著跑
+
+    func testHotwordsKeepTermsWithSpacesWhole() {
+        // 詞彙表用「、」接起來；用空白切會把「human in the loop」拆成四個詞
+        XCTAssertEqual(Speakers.hotwords("PRD、human in the loop、Claude Code、 、AI Board"), ["PRD", "human in the loop", "Claude Code", "AI Board"])
+        XCTAssertEqual(Speakers.hotwords(""), [])
+    }
+
+    func testResumesFromWhereTheModelStoppedWithoutHotwords() throws {
+        // 實測吵雜的 10 分鐘：帶詞彙時模型自己停在 445 秒，後面 155 秒還有人講話
+        var calls: [SpeakerRound] = []
+        let r = try SpeakerStitcher.transcribe(file: "/m/audio/100000.m4a", earlier: [], nextID: 1, hotwords: ["PRD", "human in the loop"]) { round in
+            calls.append(round)
+            if calls.count == 1 {
+                return SpeakerRoundResult(prefix: 0, windows: [], segments: [raw(0, 200, "S01", "前半段。"), raw(200, 445, "S02", "講到一半。")], duration: 600, lastSound: 598)
+            }
+            // 第二輪開頭是兩個人的聲音樣本；模型這一輪給的標籤跟第一輪無關
+            let w = round.anchors.enumerated().map { AnchorWindow(speaker: $1.speaker, start: Double($0) * 10, end: Double($0) * 10 + 8) }
+            return SpeakerRoundResult(prefix: 20, windows: w, segments: [raw(0, 8, "S07", "樣本"), raw(10, 18, "S03", "樣本"),
+                                                                       raw(21, 81, "S03", "後面接著講。"), raw(90, 170, "S07", "講完了。")], duration: 155, lastSound: 153)
+        }
+        XCTAssertEqual(calls.map(\.start), [0, 445])
+        XCTAssertEqual(calls[0].hotwords, ["PRD", "human in the loop"])
+        XCTAssertEqual(calls[1].hotwords, [], "接著跑不帶詞彙：實測帶詞彙在吵雜處會提早停或卡住重複")
+        XCTAssertEqual(calls[1].anchors.map(\.speaker), [1, 2])
+        XCTAssertEqual(calls[1].anchors.first?.pieces.first?.file, "/m/audio/100000.m4a", "同一個檔已轉好的部分當聲音樣本")
+        XCTAssertEqual(r.rounds, 2)
+        XCTAssertEqual(r.segments.map(\.speaker), [1, 2, 2, 1])
+        XCTAssertEqual(r.segments.map(\.start), [0, 200, 446, 515])
+        XCTAssertEqual(r.segments.last?.end, 595)
+    }
+
+    func testRunsOnceWhenTheWholeFileWasCovered() throws {
+        var n = 0
+        let r = try SpeakerStitcher.transcribe(file: "/m/a.m4a", earlier: [], nextID: 1, hotwords: []) { _ in
+            n += 1
+            return SpeakerRoundResult(prefix: 0, windows: [], segments: [raw(0, 590, "S01", "講到最後。")], duration: 600, lastSound: 599)
+        }
+        XCTAssertEqual(n, 1)
+        XCTAssertEqual(r.rounds, 1)
+    }
+
+    func testQuietTailIsNotRunAgain() throws {
+        // 後面沒聲音（例如大家離開了）：模型停在 300 秒是對的
+        var n = 0
+        _ = try SpeakerStitcher.transcribe(file: "/m/a.m4a", earlier: [], nextID: 1, hotwords: []) { _ in
+            n += 1
+            return SpeakerRoundResult(prefix: 0, windows: [], segments: [raw(0, 300, "S01", "講完了。")], duration: 600, lastSound: 310)
+        }
+        XCTAssertEqual(n, 1)
+    }
+
+    func testNothingInFirstRoundIsNotRunAgain() throws {
+        // 整段只有環境音、模型一句都沒轉：沒有證據有人講話，不一直重跑
+        var n = 0
+        let r = try SpeakerStitcher.transcribe(file: "/m/a.m4a", earlier: [], nextID: 1, hotwords: []) { _ in
+            n += 1
+            return SpeakerRoundResult(prefix: 0, windows: [], segments: [], duration: 600, lastSound: 599)
+        }
+        XCTAssertEqual(n, 1)
+        XCTAssertTrue(r.segments.isEmpty)
+    }
+
+    func testSkipsAheadOnceWhenResumedRoundGetsNothingThenGivesUp() throws {
+        var starts: [Double] = []
+        let r = try SpeakerStitcher.transcribe(file: "/m/a.m4a", earlier: [], nextID: 1, hotwords: []) { round in
+            starts.append(round.start)
+            let left = 600 - round.start
+            return SpeakerRoundResult(prefix: 0, windows: [], segments: starts.count == 1 ? [raw(0, 100, "S01", "講到這裡。")] : [], duration: left, lastSound: left - 1)
+        }
+        XCTAssertEqual(starts, [0, 100, 130], "接著跑沒結果先往後跳 30 秒再試一次，還是沒有就停")
+        XCTAssertEqual(r.segments.count, 1)
+    }
+
+    func testNeverRunsMoreThanAFewRounds() throws {
+        // 每一輪都只轉幾秒就停：有上限，不會無止盡地跑
+        var n = 0
+        _ = try SpeakerStitcher.transcribe(file: "/m/a.m4a", earlier: [], nextID: 1, hotwords: []) { round in
+            n += 1
+            return SpeakerRoundResult(prefix: round.anchors.isEmpty ? 0 : 10, windows: [], segments: [raw(round.anchors.isEmpty ? 0 : 10, round.anchors.isEmpty ? 6 : 16, "S01", "只轉了一點。")],
+                                      duration: 600 - round.start, lastSound: 599 - round.start)
+        }
+        XCTAssertEqual(n, SpeakerStitcher.maxRounds)
+    }
+
+    func testLaterRoundFailingKeepsWhatWasAlreadyTranscribed() throws {
+        struct Boom: Error {}
+        var n = 0
+        let r = try SpeakerStitcher.transcribe(file: "/m/a.m4a", earlier: [], nextID: 1, hotwords: []) { _ in
+            n += 1
+            if n > 1 { throw Boom() }
+            return SpeakerRoundResult(prefix: 0, windows: [], segments: [raw(0, 100, "S01", "前面有轉到。")], duration: 600, lastSound: 599)
+        }
+        XCTAssertEqual(r.segments.map(\.text), ["前面有轉到。"])
+        XCTAssertThrowsError(try SpeakerStitcher.transcribe(file: "/m/a.m4a", earlier: [], nextID: 1, hotwords: []) { _ in throw Boom() }, "第一輪就失敗要讓外面知道")
+    }
+
     // MARK: 挑每個人的聲音樣本
 
     func testSampleIsTheLongestSentenceCappedAtTenSeconds() {

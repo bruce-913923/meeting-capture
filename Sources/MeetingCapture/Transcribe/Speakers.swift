@@ -39,6 +39,23 @@ struct AnchorWindow: Codable, Equatable {
 /// 做法（2026-12-16 用真實會議實測，跟整場一次跑的結果 99.8% 以上一致）：
 /// 每個檔開頭先放「前面每個人約 8 秒的聲音」，模型給樣本的標籤就是對照表。
 /// 試過「每段往前重疊一分鐘」：話少的人在重疊那一分鐘沒開口，就會被當成新的人，所以不用。
+/// 交給模型跑一輪：從音檔的第幾秒開始、開頭放哪些人的聲音樣本、帶哪些常用詞彙
+struct SpeakerRound: Codable, Equatable {
+    var audio: String
+    var start: Double
+    var anchors: [SpeakerAnchor]
+    var hotwords: [String]
+}
+
+/// 模型跑一輪的結果。duration 是這一輪交給模型的長度（不含樣本），lastSound 是最後有聲音的時間，都從這一輪的開頭算
+struct SpeakerRoundResult: Codable {
+    var prefix: Double
+    var windows: [AnchorWindow]
+    var segments: [RawSpeakerSegment]
+    var duration: Double?
+    var lastSound: Double?
+}
+
 enum SpeakerStitcher {
     /// 每個人的樣本要湊到幾秒、單句最多取幾秒、最多幾句
     static let sampleSeconds = 8.0, pieceSeconds = 10.0, maxPieces = 4
@@ -99,6 +116,46 @@ enum SpeakerStitcher {
             SpeakerSegment(start: max($0.start, prefix) - prefix, end: $0.end - prefix, speaker: map[$0.label] ?? 0, text: $0.text)
         }
         return (out, next)
+    }
+
+    /// 模型沒轉完時最多跑幾輪（含第一輪）
+    static let maxRounds = 5
+    /// 最後有聲音的地方比模型轉到的地方晚超過這麼多秒，才算沒轉完
+    static let resumeGap = 20.0
+    /// 接著跑卻一句都沒有時，往後跳這麼多秒再試一次
+    static let skipSeconds = 30.0
+
+    /// 下一輪要從這一輪的第幾秒開始；nil＝這個檔處理完了
+    static func resumeOffset(covered: Double, lastSound: Double, produced: Bool, resumed: Bool) -> Double? {
+        guard lastSound - covered > resumeGap else { return nil }
+        if produced { return covered }
+        // 第一輪一句都沒有：沒有證據有人講話，不重跑。接著跑的那一輪沒結果才往後跳
+        return resumed && lastSound - skipSeconds > resumeGap ? skipSeconds : nil
+    }
+
+    /// 把一個音檔跑到完。實測吵雜的錄音帶常用詞彙時，模型會自己提早停（10 分鐘只轉到 7 分 25 秒）或卡在重複同一個字，
+    /// 所以每一輪跑完看有沒有轉到最後有聲音的地方；沒有就從停住的地方接著跑：
+    /// 這個檔已經轉好的部分也拿來當聲音樣本（同一個人才會是同一個編號），而且不再帶詞彙
+    static func transcribe(file: String, earlier: [(file: String, segments: [SpeakerSegment])], nextID: Int, hotwords: [String],
+                           run: (SpeakerRound) throws -> SpeakerRoundResult) throws -> (segments: [SpeakerSegment], rounds: Int) {
+        var all: [SpeakerSegment] = [], from = 0.0, next = nextID, words = hotwords, stalled = false, rounds = 0
+        while rounds < maxRounds {
+            let previous = all.isEmpty ? earlier : earlier + [(file: file, segments: all)]
+            let result: SpeakerRoundResult
+            do { result = try run(SpeakerRound(audio: file, start: from, anchors: anchors(previous: previous), hotwords: words)) }
+            catch { if rounds == 0 { throw error }; break }   // 接著跑失敗：前面轉好的照留
+            rounds += 1
+            let r = resolve(raw: result.segments, prefix: result.prefix, windows: result.windows, nextID: next)
+            next = r.nextID
+            all += r.segments.map { SpeakerSegment(start: $0.start + from, end: $0.end + from, speaker: $0.speaker, text: $0.text) }
+            let covered = r.segments.map(\.end).max() ?? 0, produced = !r.segments.isEmpty
+            guard let offset = resumeOffset(covered: covered, lastSound: result.lastSound ?? covered, produced: produced, resumed: rounds > 1),
+                  produced || !stalled else { break }   // 連續兩輪都沒結果就停
+            stalled = !produced
+            from += offset
+            words = []
+        }
+        return (all, rounds)
     }
 
     /// 沒聲音或只有雜音時，模型會自己編一句話然後一直重複（實測整段無聲的音檔：同一句連續 118 次）。
@@ -188,6 +245,11 @@ enum Speakers {
         }
     }
 
+    /// 常用詞彙是用「、」接起來的一串；一個詞裡可以有空白（human in the loop），不能用空白切
+    static func hotwords(_ hint: String) -> [String] {
+        Array(hint.components(separatedBy: "、").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(60))
+    }
+
     /// 處理一個音檔。失敗回傳原因（不丟錯：分人失敗不能擋住原本的逐字稿與整理）
     @discardableResult
     static func process(file: URL, settings: Settings) async -> String? {
@@ -195,7 +257,6 @@ enum Speakers {
         let earlier = Transcriber.segments(file.deletingLastPathComponent())
             .filter { $0.lastPathComponent < file.lastPathComponent }
             .compactMap { f in load(f).map { (file: f.path, segments: $0) } }
-        let anchors = SpeakerStitcher.anchors(previous: earlier)
         // 新的人的編號接在這一路「所有」已處理的檔後面：前面有一段失敗後補做時，才不會跟後面的檔撞號
         let used = Transcriber.segments(file.deletingLastPathComponent()).compactMap { load($0) }.flatMap { $0 }.map(\.speaker)
         let nextID = (used.max() ?? 0) + 1
@@ -204,18 +265,21 @@ enum Speakers {
         defer { try? FileManager.default.removeItem(at: tmp) }
         do {
             try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-            let job = tmp.appendingPathComponent("job.json"), out = tmp.appendingPathComponent("out.json")
-            try JSONEncoder().encode(Job(audio: file.path, anchors: anchors, work: tmp.path)).write(to: job)
             let script = Resources.write(name: "diarize.py", content: Resources.diarizePy)
             var env = Shell.loginEnv
             env["PYTHONNOUSERSITE"] = "1"
-            let hint = Glossary(settings.glossary).asrHint(root: settings.outputRoot)
-            let r = Shell.run(settings.pythonPath, ["-I", script.path, "--model", settings.speakerModel, "--hint", hint,
-                                                    "--job", job.path, "--out", out.path], env: env)
-            guard r.code == 0 else { return String(r.err.suffix(600)) }
-            let result = try JSONDecoder().decode(Output.self, from: Data(contentsOf: out))
-            let resolved = SpeakerStitcher.resolve(raw: result.segments, prefix: result.prefix, windows: result.windows, nextID: nextID)
-            try save(resolved.segments, for: file)
+            let words = hotwords(Glossary(settings.glossary).asrHint(root: settings.outputRoot))
+            var n = 0
+            let done = try SpeakerStitcher.transcribe(file: file.path, earlier: earlier, nextID: nextID, hotwords: words) { round in
+                n += 1
+                let job = tmp.appendingPathComponent("job-\(n).json"), out = tmp.appendingPathComponent("out-\(n).json")
+                try JSONEncoder().encode(Job(audio: round.audio, start: round.start, anchors: round.anchors, hotwords: round.hotwords, work: tmp.path)).write(to: job)
+                let r = Shell.run(settings.pythonPath, ["-I", script.path, "--model", settings.speakerModel, "--job", job.path, "--out", out.path], env: env)
+                guard r.code == 0 else { throw Failure(message: String(r.err.suffix(600))) }
+                return try JSONDecoder().decode(SpeakerRoundResult.self, from: Data(contentsOf: out))
+            }
+            try save(done.segments, for: file)
+            if done.rounds > 1 { fputs("speakers: \(file.lastPathComponent) 模型沒轉完，接著跑了 \(done.rounds - 1) 次\n", stderr) }
             return nil
         } catch {
             return error.localizedDescription
@@ -254,13 +318,14 @@ enum Speakers {
 
     private struct Job: Encodable {
         var audio: String
+        var start: Double
         var anchors: [SpeakerAnchor]
+        var hotwords: [String]
         var work: String
     }
 
-    private struct Output: Decodable {
-        var prefix: Double
-        var windows: [AnchorWindow]
-        var segments: [RawSpeakerSegment]
+    private struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 }
