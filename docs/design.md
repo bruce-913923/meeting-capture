@@ -130,6 +130,8 @@ FluidAudio 把不同人併成一個，調門檻也沒用；Sortformer 會多切�
 - 提供者：`claude -p`（`--json-schema`）或 `codex exec`（`--output-schema`）。不用 SDK：這個工具是一次性批次工作，不需要中途暫停或來回對話。
 - skill 清單：掃 `~/.claude/skills`、`~/.codex/skills`、`~/.agents/skills` 的 `SKILL.md`，加上 app 內建的「預設會議文章」規則；可手動加路徑。
 - 兩次呼叫：規劃（唯讀，回傳問題）→ 執行（依答案輸出，回傳結果）。
+- 確認頁的「補充或修正」（`PlanAnswers`）：AI 在規劃說明裡自己決定的事沒有題目可改（2026-12-18 實例：照 skill 的一條舊寫法說「截圖不上傳」，重新規劃結論一樣），所以確認頁另有一格自由輸入。重新規劃時附在規劃提示裡（`AIRunner.planPrompt`），執行時當成一個答案交給 AI，並標明跟安排衝突時以它為準。
+- AI 偶爾在單選題放「我自己填」（value 常是 `custom`）：`Option.isFreeInput` 認得的就在選項下方出現輸入框，執行時用打的字（沒打就請 AI 用它推薦的）；規劃提示也要求 AI 改出文字題。
 
 ## 已知限制
 

@@ -37,21 +37,27 @@ enum AIError: LocalizedError {
 }
 
 enum AIRunner {
-    static func plan(dir: URL, skill: SkillInfo, context: RunContext, settings: Settings) async throws -> PlanResponse {
-        let prompt = """
+    /// correction：使用者在確認頁寫的「補充或修正」，按重新規劃時帶上
+    static func plan(dir: URL, skill: SkillInfo, context: RunContext, correction: String = "", settings: Settings) async throws -> PlanResponse {
+        let prompt = planPrompt(dir: dir, skill: skill, context: context, correction: correction)
+        let data = try await run(prompt: prompt, schema: planSchema, dir: dir, skill: skill, context: context, writeAccess: false, settings: settings)
+        do { return try JSONDecoder().decode(PlanResponse.self, from: data) }
+        catch { throw AIError.badJSON(String(data: data, encoding: .utf8)?.prefix(400).description ?? "") }
+    }
+
+    static func planPrompt(dir: URL, skill: SkillInfo, context: RunContext, correction: String) -> String {
+        let fix = PlanAnswers.planBlock(correction)
+        return """
         你是「會議擷取 app」的大腦。會議資料夾在：\(dir.path)
         裡面有 meta.json（標題、時間）、notes.md（使用者寫的會議說明，有的話）、transcript.txt（電腦播出聲音的語音轉文字，主要來源）、transcript-mic.txt（有的話：\(Prompts.micTranscript)）、captions.txt（會議軟體字幕 OCR，品質較差，可對照講者姓名）、slides/（換頁時切出的簡報圖，slides/index.json 有對照）、frames/（整個視窗原圖）。\(Speakers.promptNote(dir: dir))
 
         使用者選的整理方式：\(skillLine(skill, context))
 
         \(context.promptBlock)
-
-        這一步只做規劃，不要寫任何檔案、不要上傳任何東西。請先看 meta.json 與 transcript.txt 開頭，判斷這是什麼會議，再依整理方式決定執行前需要使用者確認哪些事（例如要放到哪個資料庫或分類、頁面標題、會議類型），每題附上你推薦的選項。題目越少越好，最多 4 題；能自己判斷的、使用者在上面已經寫清楚的就不要問。產出類型使用者已經選好，不要再問。
-        只回傳符合 JSON schema 的物件。type 只能是 single、multi、text、confirm；single 與 multi 必須給 options，並把推薦的那個 recommended 設為 true；text 用 defaultValue 給預設值。
+        \(fix.isEmpty ? "" : "\n" + fix + "\n")
+        這一步只做規劃，不要寫任何檔案、不要上傳任何東西。請先看 meta.json 與 transcript.txt 開頭，判斷這是什麼會議，再依整理方式決定執行前需要使用者確認哪些事（例如要放到哪個資料庫或分類、頁面標題、會議類型），每題附上你推薦的選項。題目越少越好，最多 4 題；能自己判斷的、使用者在上面已經寫清楚的就不要問。產出類型使用者已經選好，不要再問。summary 要把會影響成品的安排講清楚（放到哪裡、附不附圖），使用者看了不同意可以在確認頁寫補充或修正。
+        只回傳符合 JSON schema 的物件。type 只能是 single、multi、text、confirm；single 與 multi 必須給 options，並把推薦的那個 recommended 設為 true；text 用 defaultValue 給預設值。要讓使用者自己輸入就出 text 題，不要在 single 題放「我自己填」這種選項。
         """
-        let data = try await run(prompt: prompt, schema: planSchema, dir: dir, skill: skill, context: context, writeAccess: false, settings: settings)
-        do { return try JSONDecoder().decode(PlanResponse.self, from: data) }
-        catch { throw AIError.badJSON(String(data: data, encoding: .utf8)?.prefix(400).description ?? "") }
     }
 
     static func execute(dir: URL, skill: SkillInfo, answers: [String: String], context: RunContext, settings: Settings) async throws -> ExecuteResponse {

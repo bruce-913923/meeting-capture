@@ -13,6 +13,16 @@ struct FinishView: View {
     @State private var showAll = false
     @State private var answers: [String: String] = [:]
     @State private var multi: [String: Set<String>] = [:]
+    @State private var typed: [String: String] = [:]       // 選「我自己填」時打的字
+    @State private var correction = ""                     // 確認頁的「補充或修正」
+    /// 只給畫面檢查用：直接停在某一步，不讀 skill、不查連線（不會啟動 claude）
+    private let isPreview: Bool
+
+    init(dir: URL, previewStep: Step? = nil, previewAnswers: [String: String] = [:]) {
+        self.dir = dir
+        isPreview = previewStep != nil
+        if let s = previewStep { _step = State(initialValue: s); _answers = State(initialValue: previewAnswers) }
+    }
     @State private var title = ""
     @State private var notes = ""
     @State private var request = ""
@@ -39,6 +49,7 @@ struct FinishView: View {
         .padding(20)
         .frame(minWidth: 600, minHeight: 640)
         .onAppear {
+            guard !isPreview else { return }
             loadSkills()
             title = MeetingFiles.title(dir); notes = MeetingFiles.read(dir, "notes.md"); request = MeetingFiles.read(dir, "request.md")
             loadServers()
@@ -187,9 +198,15 @@ struct FinishView: View {
     private func answerView(_ plan: PlanResponse) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(plan.summary).font(.callout)
+                Text(Self.markdown(plan.summary)).font(.callout).textSelection(.enabled)
                 ForEach(plan.questions) { q in questionView(q) }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("補充或修正").bold()
+                    Text("上面 AI 說的安排想改，寫在這裡。按「重新規劃」會照這段重新安排；直接按「確認並執行」也會照這段做。").font(.caption).foregroundStyle(.secondary)
+                    editor($correction, placeholder: "例如：挑 5～8 張關鍵簡報截圖上傳到 Notion 頁面。", height: 60)
+                }
                 HStack {
+                    Button("回上一步") { step = .choose }
                     Button("重新規劃") { Task { await self.plan() } }
                     Spacer()
                     Button("確認並執行") { Task { await execute(plan) } }.keyboardShortcut(.defaultAction)
@@ -210,6 +227,9 @@ struct FinishView: View {
                         Text(o.label + ((o.recommended ?? false) ? "（推薦）" : "")).tag(o.value)
                     }
                 }.pickerStyle(.radioGroup).labelsHidden()
+                if let o = q.options?.first(where: { $0.value == answers[q.id] }), o.isFreeInput {
+                    TextField("在這裡填", text: Binding(get: { typed[q.id] ?? "" }, set: { typed[q.id] = $0 }))
+                }
             case "multi":
                 ForEach(q.options ?? [], id: \.value) { o in
                     Toggle(o.label + ((o.recommended ?? false) ? "（推薦）" : ""), isOn: Binding(
@@ -226,16 +246,23 @@ struct FinishView: View {
         }
     }
 
+    /// AI 的說明常帶 **粗體** 與條列，照 Markdown 顯示（保留換行）；解析失敗就顯示原文
+    static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+    }
+
     private func binding(_ id: String) -> Binding<String> {
         Binding(get: { answers[id] ?? "" }, set: { answers[id] = $0 })
     }
 
     // MARK: 結果
 
+    /// 詞彙修正可能有幾十筆，整頁要能捲動，不然下方按鈕會被擠出視窗
     private func doneView(_ r: ExecuteResponse) -> some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 10) {
             Text(r.status == "ok" ? "✅ 完成" : "⚠️ 沒有完成").font(.title3)
-            Text(r.summary)
+            Text(Self.markdown(r.summary)).textSelection(.enabled)
             if let u = r.url, let url = URL(string: u) { Link("打開頁面：\(u)", destination: url) }
             if let p = r.outputPath { Button("打開檔案：\(p)") { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }.buttonStyle(.link) }
             let fixes = newCorrections(r)
@@ -265,6 +292,7 @@ struct FinishView: View {
                 .onAppear { if pickedFixes.isEmpty && !addedFixes { pickedFixes = Set(fixes) } }
             }
             HStack { Spacer(); Button("改需求再整理一次") { addedFixes = false; pickedFixes = []; step = .choose } }
+        }
         }
     }
 
@@ -324,8 +352,8 @@ struct FinishView: View {
         let ctx = saveContext()
         step = .planning
         do {
-            let p = try await AIRunner.plan(dir: dir, skill: skill, context: ctx, settings: state.settings)
-            answers = [:]; multi = [:]
+            let p = try await AIRunner.plan(dir: dir, skill: skill, context: ctx, correction: correction, settings: state.settings)
+            answers = [:]; multi = [:]; typed = [:]
             for q in p.questions {
                 if let rec = q.options?.first(where: { $0.recommended ?? false }) {
                     if q.type == "multi" { multi[q.id] = [rec.value] } else { answers[q.id] = rec.value }
@@ -340,11 +368,7 @@ struct FinishView: View {
 
     private func execute(_ plan: PlanResponse) async {
         guard let skill = skills.first(where: { $0.id == skillID }) else { return }
-        var all: [String: String] = [:]
-        for q in plan.questions {
-            let v = q.type == "multi" ? multi[q.id, default: []].sorted().joined(separator: "、") : (answers[q.id] ?? "")
-            all["\(q.label)（\(q.id)）"] = v
-        }
+        let all = PlanAnswers.collect(plan: plan, answers: answers, multi: multi, typed: typed, correction: correction)
         let ctx = saveContext()
         step = .executing
         do {

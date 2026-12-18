@@ -6,7 +6,7 @@ import Foundation
 ///   MeetingCapture --cli live <會議資料夾>   （模擬錄音中：轉草稿與最後一段以外的段落，印出即時逐字稿）
 ///   MeetingCapture --cli speakers <會議資料夾> [fresh]   （補做分人逐字稿；處理過的檔不重做，加 fresh 就全部重做）
 ///   MeetingCapture --cli skills
-///   MeetingCapture --cli plan <會議資料夾> [skill 路徑或 builtin] [claude|codex]
+///   MeetingCapture --cli plan <會議資料夾> [skill 路徑或 builtin] [claude|codex] [補充或修正]
 ///   MeetingCapture --cli execute <會議資料夾> <skill> <provider> <答案 JSON>
 ///   MeetingCapture --cli detect <截圖檔>
 ///   MeetingCapture --cli record <輸出根目錄> <秒數> [mic] [screen]   （實際錄幾秒；加 mic 就跟選單「我會發言」一樣，一開始就連麥克風一起錄；加 screen 就截整個螢幕；不加時選到會議軟體的視窗會自動跟著分享切換）
@@ -77,7 +77,8 @@ enum CLI {
                 }
             case "plan":
                 let dir = URL(fileURLWithPath: args[0])
-                let p = try await AIRunner.plan(dir: dir, skill: skill(args.count > 1 ? args[1] : nil), context: RunContext.load(dir: dir, settings: settings), settings: settings)
+                let p = try await AIRunner.plan(dir: dir, skill: skill(args.count > 1 ? args[1] : nil), context: RunContext.load(dir: dir, settings: settings),
+                                                correction: args.count > 3 ? args[3] : "", settings: settings)
                 let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
                 print(String(data: try enc.encode(p), encoding: .utf8)!)
             case "execute":
